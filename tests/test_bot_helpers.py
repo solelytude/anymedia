@@ -217,6 +217,22 @@ class CustomProfileResolutionTests(unittest.TestCase):
         self.assertIn("Audio:", caption)
         self.assertIn("Size:", caption)
 
+    def test_caption_includes_encoding_cpu_and_ram_metrics_when_available(self):
+        profile = EncodingProfile(-1, "Passthrough", "copy", 0, 20, 0, False)
+        source = VideoInfo(3.0, 1280, 720, True, 100000, "h264", 500000, "aac", 64000)
+        output = VideoInfo(3.0, 1280, 720, True, 100000, "h264", 500000, "opus", 20000)
+        caption = _caption(
+            profile, source, output, "Passthrough",
+            resource_usage={
+                "duration_seconds": 12.34,
+                "cpu_avg_percent": 85.0,
+                "ram_peak_bytes": 256 * 1024 * 1024,
+            })
+        self.assertIn("Encoding time: 12.3 sec", caption)
+        self.assertIn("CPU avg: 85% (0.85 cores)", caption)
+        self.assertIn("RAM peak: 256 MB (bot + FFmpeg)", caption)
+        self.assertEqual(caption.count("<code>"), 8)
+
     def test_remove_users_keyboard_has_one_button_per_non_admin_user(self):
         with tempfile.TemporaryDirectory() as folder:
             store = SettingsStore(
