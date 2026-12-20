@@ -1064,6 +1064,65 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _flush_video_intake(application, generation))
 
 
+def _encode_key(file_id, unique_id, profile, include_audio):
+    return (unique_id or file_id, json.dumps(
+        {"profile": asdict(profile), "audio": bool(include_audio)},
+        sort_keys=True, separators=(",", ":")))
+
+
+async def _already_processing(application, job, profile, include_audio):
+    store = application.bot_data["store"]
+    key = _encode_key(job.file_id, job.file_unique_id, profile, include_audio)
+    if store.encode_completed(*key):
+        return True
+    active = application.bot_data.get("active_job")
+    if active and active.token != job.token:
+        row = store.get_video_job(active.token)
+        if row and row.get("selected_profile_id") is not None:
+            other = _resolve_profile(store, active.chat_id, row["selected_profile_id"])
+            if other and _encode_key(active.file_id, active.file_unique_id, other,
+                                     bool(row["include_audio"])) == key:
+                return True
+    return False
+
+
+async def _wait_for_disk(status_message, file_id, unique_id, file_size, token):
+    required = 56 * 1024 * 1024
+    cached = _cache_path(unique_id, file_id)
+    if not cached.exists():
+        required += int(file_size or 0)
+    while True:
+        cleanup_expired_cache()
+        delay = disk_wait_seconds(required)
+        if delay == 0:
+            return
+        if delay is None:
+            raise OSError(errno.ENOSPC, "Insufficient disk space")
+        if status_message:
+            try:
+                await status_message.edit_text(
+                    f"⌛️ Waiting for disk cleanup. Approximately {max(1, (delay + 59) // 60)} minute(s) "
+                    "until enough space is available. Processing will resume automatically.",
+                    reply_markup=_cancel_keyboard(token) if token else None)
+            except TelegramError:
+                logger.warning("Could not update disk wait status.")
+        await asyncio.sleep(min(delay, 30))
+
+
+def _estimated_finish(info, profile):
+    pixels = info.width * info.height
+    factor = max(0.5, min(5.0, pixels / (1280 * 720)))
+    speed = 0.65 if profile.video_codec == "x265" else 1.5
+    if profile.use_two_pass:
+        speed /= 1.7
+    seconds = max(10, info.duration_seconds * factor / speed)
+    try:
+        zone = ZoneInfo(os.getenv("ANYMEDIA_TIMEZONE", "Asia/Tehran"))
+    except Exception:
+        zone = ZoneInfo("UTC")
+    return datetime.fromtimestamp(time.time() + seconds, zone).strftime("%H:%M")
+
+
 async def video_queue_worker(application):
     queue = application.bot_data["video_queue"]
     store = application.bot_data["store"]
@@ -1123,6 +1182,15 @@ async def video_queue_worker(application):
                 profile_id = DEFAULT_PROFILE_ID
                 profile = PROFILES[DEFAULT_PROFILE_ID]
                 display_name = _profile_display_name(profile_id)
+            if await _already_processing(application, job, profile, include_audio):
+                if job.status_message:
+                    try:
+                        await job.status_message.edit_text("Already processing or previously completed with this level.", reply_markup=None)
+                    except TelegramError:
+                        pass
+                pending_videos.pop(job.token, None)
+                store.delete_video_job(job.token)
+                continue
             pending_videos.pop(job.token, None)
             store.update_video_job(job.token, state="processing")
             task = asyncio.create_task(process_video(
@@ -1536,6 +1604,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if action not in {"gif", "passthrough"} and not (
             action == "use" and display_name in {"Gif LQ", "Gif MQ"}):
         display_name = _profile_display_name(profile_id)
+    selected_profile = _resolve_profile(store, chat_id, profile_id)
+    if selected_profile and await _already_processing(context.application, job, selected_profile, include_audio):
+        store.update_video_job(token, state="cancelled")
+        if not job.selection.done():
+            job.selection.set_result((profile_id, include_audio, display_name))
+        pending_videos.pop(token, None)
+        await query.edit_message_text("Already processing or previously completed with this level.", reply_markup=None)
+        return
     store.update_video_job(token, state="queued", selected_profile_id=profile_id,
                            include_audio=include_audio, display_name=display_name)
     if not job.selection.done():
@@ -1595,6 +1671,8 @@ async def process_video(pending, profile, status_message,
     file_size = pending[4] if len(pending) > 4 else None
     file_name = pending[5] if len(pending) > 5 else None
     file_unique_id = pending[6] if len(pending) > 6 else None
+    original_profile, original_include_audio = profile, include_audio
+    input_path = None
     async with encoding_semaphore:
         stage = "download"
         try:
@@ -1609,8 +1687,10 @@ async def process_video(pending, profile, status_message,
                         reply_markup=_cancel_keyboard(job_token) if job_token else None)
                 except TelegramError:
                     logger.warning("Could not update queued video status.")
+            await _wait_for_disk(status_message, file_id, file_unique_id, file_size, job_token)
             input_path, cache_hit = await get_cached_telegram_file(
                 context.bot, file_id, file_unique_id)
+            ACTIVE_PATHS.add(input_path)
             if cache_hit and status_message:
                 try:
                     await status_message.edit_text(
@@ -1624,7 +1704,10 @@ async def process_video(pending, profile, status_message,
                 stage = "encode"
                 multiple = len(USER_STORE.list_video_jobs(("queued", "waiting_selection", "processing"))) > 1
                 level_label = display_name or f"Compression Level: {6 - profile.profile_id}"
-                status_text = "🗜 Encoding... " + level_label + _status_suffix(multiple=multiple)
+                estimate_info = await probe_video(str(input_path), ffprobe_path=FFPROBE_PATH)
+                status_text = ("🗜 Encoding... " + level_label +
+                               "\nFinishing: Around " + _estimated_finish(estimate_info, profile) +
+                               _status_suffix(multiple=multiple))
                 if status_message:
                     try:
                         await status_message.edit_text(
@@ -1716,6 +1799,9 @@ async def process_video(pending, profile, status_message,
                             **caption_kwargs,
                             reply_parameters=ReplyParameters(message_id=original_message.message_id),
                             read_timeout=300, write_timeout=300, connect_timeout=60)
+            mark_completed(input_path)
+            key = _encode_key(file_id, file_unique_id, original_profile, original_include_audio)
+            context.bot_data["store"].mark_encode_completed(*key)
             if status_message:
                 try:
                     await status_message.delete()
@@ -1737,6 +1823,14 @@ async def process_video(pending, profile, status_message,
                 except TelegramError:
                     pass
             raise
+        finally:
+            if input_path is not None:
+                ACTIVE_PATHS.discard(input_path)
+                if stage != "upload":
+                    try:
+                        input_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
 async def post_init(application: Application):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
