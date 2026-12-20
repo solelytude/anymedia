@@ -4,8 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git cmake make g++ gperf libssl-dev zlib1g-dev ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN git clone --recursive https://github.com/tdlib/telegram-bot-api.git /src \
-    && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release \
-    && cmake --build /build --target telegram-bot-api -j 2
+    && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
+    && cmake --build /build --target telegram-bot-api --parallel 4
 
 FROM python:3.11-slim-bookworm
 
