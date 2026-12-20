@@ -1,3 +1,52 @@
+# AnyMedia
+
+Experimental, independent copy of AnyVid (baseline: `fde93471bb8f2d22f4629daaac9ebfa4ab4d6591`).
+The video bot is branded AnyMedia; the optional AnyVoice process is retained.
+Neither the original AnyVid repository nor its Railway deployment is modified.
+
+## Local Telegram Bot API
+
+The Docker image builds the official tdlib/telegram-bot-api server and starts it
+in local mode on 127.0.0.1:8081, before starting the bots. The server is not
+publicly exposed. Both bots use this server for all Bot API calls, not just
+large files. Local mode removes the cloud API's 20 MiB download limit; uploads
+are limited by Telegram to 2000 MB. Actual usable file sizes also depend on
+available disk, memory, processing time and Railway allowances.
+
+Set these Railway variables (never commit secrets):
+- TELEGRAM_BOT_TOKEN: token for the new AnyMedia bot.
+- TELEGRAM_API_ID and TELEGRAM_API_HASH: application credentials from https://my.telegram.org/apps (not the BotFather token).
+- ALLOWED_USER_IDS and BOT_ADMIN_IDS: numeric Telegram IDs, comma-separated.
+- DATA_DIR: /app/data (mount a separate experimental volume there if persistence is needed).
+- ANYVOICE_BOT_TOKEN: optional, for a separate voice bot.
+- RAILWAY_API_TOKEN and RAILWAY_WORKSPACE_NAME: optional for /monthly; set the workspace name to the new account's workspace. Usage is workspace-wide, not remaining credit.
+
+If this bot has already been used with the cloud Bot API, call logOut on
+that API before switching to the local server. Do not run the same token on
+both servers simultaneously. Use only the new AnyMedia token here.
+
+The server's working files are under /tmp/telegram-api. The application also
+uses an ephemeral 30-minute source cache. Large files can consume substantial
+disk space; monitor storage and usage during experiments. The API server's own
+cache may retain files independently of the application's cache.
+
+## Build and test
+
+Deploy this repository as a Dockerfile service on Railway. The first build
+compiles the official server and may take time and build resources. The source
+is fetched from the upstream default branch at build time. The local server
+requires a valid API ID and hash before the bots start. Run the Python tests
+with `python -m unittest discover -s tests -v` (FFmpeg required).
+The local-server build and live Telegram integration still require a deployment
+test. No guarantee of free usage is implied.
+
+---
+
+## Original AnyVid documentation (baseline)
+
+The following describes the original cloud-API implementation. Its 20 MiB
+limit and cloud setup instructions do not apply to this local-API experiment.
+
 # AnyVid
 
 A private Telegram video compression bot powered by FFmpeg.
