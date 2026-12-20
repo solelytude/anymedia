@@ -1,3 +1,12 @@
+# Build the official Telegram Bot API server from source.
+FROM debian:bookworm-slim AS telegram-api-build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git cmake g++ gperf libssl-dev zlib1g-dev ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --recursive https://github.com/tdlib/telegram-bot-api.git /src \
+    && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build /build --target telegram-bot-api -j 2
+
 FROM python:3.11-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -12,6 +21,8 @@ RUN apt-get update \
     && curl -fsSL https://railway.com/install.sh -o /tmp/railway-install.sh \
     && bash /tmp/railway-install.sh --yes --bin-dir /usr/local/bin \
     && rm -f /tmp/railway-install.sh
+
+COPY --from=telegram-api-build /build/telegram-bot-api /usr/local/bin/telegram-bot-api
 
 WORKDIR /app
 
