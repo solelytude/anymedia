@@ -1,4 +1,4 @@
-"""Telegram front end for the AnyVid video compressor."""
+"""Telegram front end for the AnyMedia video compressor."""
 import asyncio
 import html
 import json
@@ -36,7 +36,7 @@ RAILWAY_CLI_PATH = os.getenv("RAILWAY_CLI_PATH", "railway")
 RAILWAY_WORKSPACE_NAME = os.getenv("RAILWAY_WORKSPACE_NAME", "My Projects").strip()
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DATABASE_PATH = DATA_DIR / "settings.sqlite3"
-MAX_INPUT_BYTES = 20 * 1024 * 1024
+MAX_INPUT_BYTES = float('inf')  # Local Bot API has no download size limit.
 
 def _parse_allowed_user_ids(value):
     allowed = set()
@@ -78,8 +78,8 @@ USER_STORE = None
 ADMIN_USER_IDS = frozenset()
 
 DIAGNOSTICS = {
-    "INPUT_TOO_LARGE": "The source video is larger than AnyVid's 20 MB input limit. This usually happens when the original file is too large; compress it elsewhere or send a smaller version.",
-    "TELEGRAM_DOWNLOAD": "AnyVid could not download the original file from Telegram. The file may no longer be available, Telegram may be temporarily unreachable, or the file reference may have expired. Send the video again and retry.",
+    "INPUT_TOO_LARGE": "The source video is larger than AnyMedia's 20 MB input limit. This usually happens when the original file is too large; compress it elsewhere or send a smaller version.",
+    "TELEGRAM_DOWNLOAD": "AnyMedia could not download the original file from Telegram. The file may no longer be available, Telegram may be temporarily unreachable, or the file reference may have expired. Send the video again and retry.",
     "VIDEO_ANALYSIS": "FFprobe could not read the video's duration, dimensions, or stream information. This can happen with a damaged, incomplete, unusual, or unsupported media file. Try exporting the video again or sending another copy.",
     "ENCODER_MISSING": "The FFmpeg or FFprobe executable could not be started. This usually means the hosting image is missing an encoding package or its executable path is configured incorrectly. The administrator should check the deployment and environment configuration.",
     "ENCODE_TIMEOUT": "The encoding process exceeded its allowed runtime and was stopped. Long videos, complex motion, high-resolution sources, or a busy host can cause this. Retry with a shorter video or a stronger-compression level.",
@@ -330,8 +330,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _deny_access(update)
         return
     await update.effective_message.reply_text(
-        "Welcome to AnyVid!\n\n"
-        "Send or forward a video smaller than 20 MB to get started. "
+        "Welcome to AnyMedia!\n\n"
+        "Send or forward a video to get started. "
         "Use /options to view bot commands and /monthly for Railway resource usage.")
 
 
@@ -370,7 +370,7 @@ async def options_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _deny_access(update)
         return
     await update.effective_message.reply_text(
-        "AnyVid Options", reply_markup=_options_keyboard(_is_admin(update)))
+        "AnyMedia Options", reply_markup=_options_keyboard(_is_admin(update)))
 
 
 RAILWAY_DIAGNOSTICS = [
@@ -378,11 +378,11 @@ RAILWAY_DIAGNOSTICS = [
     ("RAILWAY_WORKSPACE_INVALID", "The configured workspace could not be found or accessed. The workspace name may be misspelled, may have changed, or the API token may not have permission to view it. Check RAILWAY_WORKSPACE_NAME and the token's workspace scope."),
     ("RAILWAY_QUERY_FAILED", "The Railway CLI returned an error while requesting usage information. This may be caused by a temporary Railway API issue, a CLI incompatibility, or insufficient access rights. Check the deployment logs for the sanitized CLI response."),
     ("RAILWAY_TIMEOUT", "Railway did not respond within the allowed time. A temporary network interruption or slow Railway API response may be responsible. Try /monthly again later."),
-    ("RAILWAY_BAD_RESPONSE", "Railway responded, but the returned data did not contain the fields AnyVid needs. This may indicate an API response change or an incompatible CLI version. The administrator should check the CLI version and logs."),
+    ("RAILWAY_BAD_RESPONSE", "Railway responded, but the returned data did not contain the fields AnyMedia needs. This may indicate an API response change or an incompatible CLI version. The administrator should check the CLI version and logs."),
     ("RAILWAY_AUTH_MISSING", "The RAILWAY_API_TOKEN environment variable is empty or missing. The Railway usage command requires a workspace-capable API token. Add the token to the Railway service variables and redeploy."),
     ("RAILWAY_WORKSPACE_MISSING", "No Railway workspace name is configured. Set RAILWAY_WORKSPACE_NAME to the exact workspace name that the API token can access."),
     ("RAILWAY_CLI_MISSING", "The Railway CLI executable could not be found in the running container. The deployment image may not include the CLI or RAILWAY_CLI_PATH may point to the wrong location."),
-    ("RAILWAY_INTERNAL", "An unexpected error occurred while AnyVid was requesting or formatting Railway usage. A temporary API, environment, or application issue may be responsible. The administrator should inspect the sanitized deployment logs."),
+    ("RAILWAY_INTERNAL", "An unexpected error occurred while AnyMedia was requesting or formatting Railway usage. A temporary API, environment, or application issue may be responsible. The administrator should inspect the sanitized deployment logs."),
 ]
 
 
@@ -1019,9 +1019,6 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not video_data:
         return
     file_id, file_size, file_name, file_unique_id = video_data
-    if file_size and file_size > MAX_INPUT_BYTES:
-        await message.reply_text("❌ " + DIAGNOSTICS["INPUT_TOO_LARGE"])
-        return
     application = context.application
     token = uuid.uuid4().hex[:12]
     level_comments = application.bot_data.setdefault("level_comments", {})
@@ -1278,8 +1275,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("custom_level_editor", None)
             context.user_data.pop("levels_editor", None)
             await query.edit_message_text(
-                "Welcome to AnyVid!\n\n"
-                "Send or forward a video smaller than 20 MB to get started. "
+                "Welcome to AnyMedia!\n\n"
+                "Send or forward a video to get started. "
                 "Use /options to view bot commands and /monthly for Railway resource usage.")
         return
     if action == "option":
@@ -1288,7 +1285,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("user_admin_action", None)
             context.user_data.pop("levels_editor", None)
             await query.edit_message_text(
-                "AnyVid Options", reply_markup=_options_keyboard(_is_admin(update)))
+                "AnyMedia Options", reply_markup=_options_keyboard(_is_admin(update)))
         elif target == "default":
             current = store.get_default_profile(chat_id)
             current_name = {-1: "Passthrough", -2: "Gif LQ", -3: "Gif MQ", 0: "0 Custom"}.get(
@@ -1334,7 +1331,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text("Help", reply_markup=_help_keyboard())
         elif target == "options":
             await query.edit_message_text(
-                "AnyVid Options", reply_markup=_options_keyboard(_is_admin(update)))
+                "AnyMedia Options", reply_markup=_options_keyboard(_is_admin(update)))
         return
     if action == "leback":
         await _show_levels_editor(query, context)
@@ -1581,8 +1578,6 @@ async def process_video(pending, profile, status_message,
                     logger.warning("Could not update queued video status.")
             input_path, cache_hit = await get_cached_telegram_file(
                 context.bot, file_id, file_unique_id)
-            if input_path.stat().st_size > MAX_INPUT_BYTES:
-                raise EncodingError("The downloaded file is larger than 20 MB.")
             if cache_hit and status_message:
                 try:
                     await status_message.edit_text(
@@ -1807,8 +1802,8 @@ async def post_init(application: Application):
     if not ALLOWED_USER_IDS:
         logger.warning("ALLOWED_USER_IDS is empty; existing database users remain available.")
     public_commands = [
-        BotCommand("start", "Start AnyVid"),
-        BotCommand("options", "AnyVid options"),
+        BotCommand("start", "Start AnyMedia"),
+        BotCommand("options", "AnyMedia options"),
         BotCommand("monthly", "Monthly Usage"),
     ]
     await application.bot.set_my_commands(public_commands)
@@ -1836,6 +1831,9 @@ def main():
     application = (
         Application.builder()
         .token(BOT_TOKEN)
+        .base_url("http://127.0.0.1:8081/bot")
+        .base_file_url("http://127.0.0.1:8081/file/bot")
+        .local_mode(True)
         .post_init(post_init)
         # getUpdates HTTP timeouts belong to the builder in PTB 21.x/22.x,
         # not to Application.run_polling().
@@ -1858,7 +1856,7 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_admin_text))
     application.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
-    logger.info("AnyVid bot is starting.")
+    logger.info("AnyMedia bot is starting.")
     # Telegram long polling makes outbound requests continuously. A 30-second
     # getUpdates wait remains comfortably below Railway's idle-sleep threshold.
     application.run_polling(
