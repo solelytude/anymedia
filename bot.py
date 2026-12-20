@@ -1034,8 +1034,7 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     comment_key = (update.effective_chat.id, update.effective_user.id)
     previous_comment = level_comments.pop(comment_key, None)
     comment_profile_id = None
-    if previous_comment and previous_comment[0] + 1 == message.message_id:
-        comment_profile_id = previous_comment[1]
+    # Every video requires an explicit menu selection.
     entry = {
         "token": token, "chat_id": update.effective_chat.id,
         "user_id": update.effective_user.id, "file_id": file_id,
@@ -1087,12 +1086,10 @@ async def _already_processing(application, job, profile, include_audio):
 
 
 async def _wait_for_disk(status_message, file_id, unique_id, file_size, token):
-    required = 56 * 1024 * 1024
     cached = _cache_path(unique_id, file_id)
-    if not cached.exists():
-        required += int(file_size or 0)
     while True:
         cleanup_expired_cache()
+        required = 56 * 1024 * 1024 + (0 if cached.exists() else int(file_size or 0))
         delay = disk_wait_seconds(required)
         if delay == 0:
             return
@@ -1637,12 +1634,14 @@ def _classify_processing_error(exc, stage):
         message = str(exc).lower()
         if any(term in message for term in ("no space left", "disk full")):
             return "DISK_FULL"
-        if any(term in message for term in ("out of memory", "cannot allocate memory", "memory allocation", "killed")):
+        if any(term in message for term in ("out of memory", "cannot allocate memory", "memory allocation")):
             return "RAM_EXHAUSTED"
+        if "killed" in message:
+            return "CPU_LIMIT"
         if "20 mb" in message:
             return "INPUT_TOO_LARGE"
         if "timed out" in message:
-            return "ENCODE_TIMEOUT"
+            return "CPU_LIMIT" if stage == "encode" else "ENCODE_TIMEOUT"
         if any(term in message for term in ("metadata", "probe", "dimensions are invalid")):
             return "VIDEO_ANALYSIS"
         if any(term in message for term in ("output", "validation")):
