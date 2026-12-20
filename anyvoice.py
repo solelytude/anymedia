@@ -142,9 +142,6 @@ async def receive(update, context):
     obj = media(msg)
     if not obj:
         return
-    if obj.file_size and obj.file_size > shared.MAX_INPUT_BYTES:
-        await msg.reply_text("❌ File exceeds the 20 MB input limit.")
-        return
     key = uuid.uuid4().hex[:16]
     status = await msg.reply_text("Choose the audio bitrate:", reply_markup=keyboard(f"job:{key}"))
     store = context.bot_data["voice_store"]
@@ -243,7 +240,8 @@ async def init(app):
 def main():
     if not TOKEN:
         raise SystemExit("ANYVOICE_BOT_TOKEN is missing.")
-    app = (Application.builder().token(TOKEN).post_init(init)
+    app = (Application.builder().token(TOKEN).base_url("http://127.0.0.1:8081/bot")
+           .base_file_url("http://127.0.0.1:8081/file/bot").local_mode(True).post_init(init)
            .get_updates_read_timeout(40).get_updates_write_timeout(30)
            .get_updates_connect_timeout(15).get_updates_pool_timeout(15).build())
     app.add_handler(CommandHandler("start", start))
