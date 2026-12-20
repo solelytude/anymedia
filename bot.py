@@ -23,6 +23,7 @@ from encoder import EncodingError, encode_profile, passthrough_video, probe_vide
 from file_cache import CACHE_DIR, CACHE_TTL_SECONDS, cleanup_expired_cache, get_cached_telegram_file
 from profiles import CUSTOM_PROFILE_ID, DEFAULT_PROFILE_ID, EncodingProfile, PROFILES
 from storage import SettingsStore
+from resource_monitor import ProcessTreeResourceMonitor
 
 load_dotenv()
 logging.basicConfig(format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -302,7 +303,7 @@ def _audio_description(info):
 
 
 def _caption(profile, source, output, display_name=None, used_two_pass=None,
-             passthrough_reason=None):
+             passthrough_reason=None, resource_usage=None):
     if passthrough_reason:
         first_line = f"{passthrough_reason}  |  {source.video_codec}"
     elif profile.profile_id == -1:
@@ -321,6 +322,15 @@ def _caption(profile, source, output, display_name=None, used_two_pass=None,
         f"Audio: {_audio_description(source)} → {_audio_description(output)}",
         f"Size: {_mb(source.size_bytes)} → {_mb(output.size_bytes)}",
     ]
+    if resource_usage:
+        duration = float(resource_usage.get("duration_seconds") or 0)
+        cpu = float(resource_usage.get("cpu_avg_percent") or 0)
+        ram = float(resource_usage.get("ram_peak_bytes") or 0)
+        lines.extend([
+            f"Encoding time: {duration:.1f} sec",
+            f"CPU avg: {cpu:.0f}% ({cpu / 100:.2f} cores)",
+            f"RAM peak: {ram / (1024 * 1024):.0f} MB (bot + FFmpeg)",
+        ])
     return "\n".join(
         f"<code>{html.escape(line, quote=False)}</code>" for line in lines
     )
@@ -1616,23 +1626,28 @@ async def process_video(pending, profile, status_message,
                             -1, "Passthrough", "Video copy · Opus 20 kbps",
                             0, 20, 0, False)
                         include_audio = True
-                if profile.profile_id == -1:
-                    source_info, output_info, bitrate_plan = await passthrough_video(
-                        str(input_path), str(output_path),
-                        ffmpeg_path=FFMPEG_PATH, ffprobe_path=FFPROBE_PATH,
-                        audio_bitrate_kbps=20)
-                else:
-                    source_info, output_info, bitrate_plan = await encode_profile(
-                        str(input_path), str(output_path),
-                        ffmpeg_path=FFMPEG_PATH, ffprobe_path=FFPROBE_PATH,
-                        target_kib_per_30_seconds=profile.target_kib_per_30_seconds,
-                        use_two_pass=profile.use_two_pass,
-                        max_dimension=profile.max_dimension,
-                        audio_bitrate_kbps=profile.audio_bitrate_kbps,
-                        include_audio=include_audio,
-                        video_codec=profile.video_codec,
-                        video_bitrate_kbps=profile.video_bitrate_kbps,
-                        preset=profile.preset)
+                resource_monitor = ProcessTreeResourceMonitor()
+                await resource_monitor.start()
+                try:
+                    if profile.profile_id == -1:
+                        source_info, output_info, bitrate_plan = await passthrough_video(
+                            str(input_path), str(output_path),
+                            ffmpeg_path=FFMPEG_PATH, ffprobe_path=FFPROBE_PATH,
+                            audio_bitrate_kbps=20)
+                    else:
+                        source_info, output_info, bitrate_plan = await encode_profile(
+                            str(input_path), str(output_path),
+                            ffmpeg_path=FFMPEG_PATH, ffprobe_path=FFPROBE_PATH,
+                            target_kib_per_30_seconds=profile.target_kib_per_30_seconds,
+                            use_two_pass=profile.use_two_pass,
+                            max_dimension=profile.max_dimension,
+                            audio_bitrate_kbps=profile.audio_bitrate_kbps,
+                            include_audio=include_audio,
+                            video_codec=profile.video_codec,
+                            video_bitrate_kbps=profile.video_bitrate_kbps,
+                            preset=profile.preset)
+                finally:
+                    resource_usage = await resource_monitor.stop()
                 stage = "upload"
                 if status_message:
                     try:
@@ -1649,7 +1664,8 @@ async def process_video(pending, profile, status_message,
                         "caption": _caption(
                             profile, source_info, output_info, display_name,
                             used_two_pass=bitrate_plan.used_two_pass,
-                            passthrough_reason=automatic_passthrough_reason),
+                            passthrough_reason=automatic_passthrough_reason,
+                            resource_usage=resource_usage),
                         "parse_mode": ParseMode.HTML,
                     }
                 elif caption_type == "original":
