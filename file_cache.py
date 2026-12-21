@@ -87,6 +87,7 @@ async def get_cached_telegram_file(bot, file_id, file_unique_id=None,
     for attempt in range(4):
         partial.unlink(missing_ok=True)
         stage = "get_file"
+        ACTIVE_PATHS.add(partial)
         try:
             telegram_file = await bot.get_file(file_id)
             stage = "download"
@@ -111,3 +112,23 @@ async def get_cached_telegram_file(bot, file_id, file_unique_id=None,
             if isinstance(exc, RetryAfter):
                 delay = max(delay, float(exc.retry_after))
             await asyncio.sleep(min(delay, 30))
+        finally:
+            ACTIVE_PATHS.discard(partial)
+
+def clean_storage(cache_dir=None):
+    """Remove retained source files, never touching active jobs or the database."""
+    directory = Path(cache_dir or CACHE_DIR)
+    count = freed = 0
+    if not directory.exists():
+        return count, freed
+    for path in directory.iterdir():
+        if path in ACTIVE_PATHS or path.suffix not in {".bin", ".part"} or not path.is_file():
+            continue
+        try:
+            size = path.stat().st_size
+            path.unlink()
+            count += 1
+            freed += size
+        except OSError:
+            logger.warning("Could not remove cached file %s", path.name)
+    return count, freed

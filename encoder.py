@@ -61,13 +61,28 @@ def calculate_bitrate_plan(duration_seconds, has_audio, motion_score=None,
     video_bitrate_bps = min(MAX_VIDEO_BITRATE_BPS, max(MIN_VIDEO_BITRATE_BPS, video_bitrate_bps))
     return BitratePlan(target_bytes, video_bitrate_bps, motion_score, multiplier)
 
-async def _run_process(*command: str, timeout_seconds=300, capture_stdout=True):
+async def _run_process(*command: str, timeout_seconds=300, capture_stdout=True, progress=None):
     process = await asyncio.create_subprocess_exec(
         *[str(part) for part in command],
         stdout=asyncio.subprocess.PIPE if capture_stdout else asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE)
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout_seconds)
+        if progress is None:
+            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout_seconds)
+        else:
+            async def read_progress():
+                while line := await process.stdout.readline():
+                    key, _, value = line.decode("utf-8", errors="replace").strip().partition("=")
+                    if key == "out_time_us":
+                        try:
+                            await progress(int(value) / 1_000_000)
+                        except (ValueError, TypeError):
+                            pass
+                return b""
+            async def collect():
+                stdout, stderr, _ = await asyncio.gather(read_progress(), process.stderr.read(), process.wait())
+                return stdout, stderr
+            stdout, stderr = await asyncio.wait_for(collect(), timeout=timeout_seconds)
     except asyncio.TimeoutError as exc:
         process.kill()
         await process.communicate()
@@ -153,7 +168,7 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
                          use_two_pass=False, max_dimension=640,
                          audio_bitrate_kbps=DEFAULT_AUDIO_BITRATE_KBPS,
                          include_audio=True, video_codec="x264",
-                         video_bitrate_kbps=None, preset="medium"):
+                         video_bitrate_kbps=None, preset="medium", progress_callback=None):
     info = await probe_video(input_path, ffprobe_path)
     score = await analyze_motion(input_path, ffmpeg_path, info.duration_seconds)
     encode_audio = bool(info.has_audio and include_audio)
@@ -186,18 +201,28 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
     output_options = ["-map_metadata", "0", "-sn", "-dn", "-movflags", "+faststart",
                       "-metadata", "encoding_tool=AnyVid", "-f", "mp4", output_path]
 
+    def progress_for(pass_number, passes):
+        if progress_callback is None:
+            return [], None
+        async def report(seconds):
+            await progress_callback(min(1.0, max(0.0, seconds / info.duration_seconds)), pass_number, passes)
+        return ["-progress", "pipe:1", "-nostats"], report
+
     async def run_single_pass():
         output.unlink(missing_ok=True)
-        await _run_process(*(common + audio + output_options),
-                           timeout_seconds=1800, capture_stdout=False)
+        flags, report = progress_for(1, 1)
+        await _run_process(*(common + audio + flags + output_options),
+                           timeout_seconds=1800, capture_stdout=bool(report), progress=report)
 
     async def run_two_pass():
-        await _run_process(*(common + ["-an", "-pass", "1", "-passlogfile", passlog,
-                                      "-f", "null", os.devnull]),
-                           timeout_seconds=1800, capture_stdout=False)
+        flags, report = progress_for(1, 2)
+        await _run_process(*(common + ["-an", "-pass", "1", "-passlogfile", passlog]
+                             + flags + ["-f", "null", os.devnull]),
+                           timeout_seconds=1800, capture_stdout=bool(report), progress=report)
+        flags, report = progress_for(2, 2)
         await _run_process(*(common + audio + ["-pass", "2", "-passlogfile", passlog]
-                             + output_options),
-                           timeout_seconds=1800, capture_stdout=False)
+                             + flags + output_options),
+                           timeout_seconds=1800, capture_stdout=bool(report), progress=report)
 
     actual_two_pass = False
     if use_two_pass:
@@ -260,3 +285,65 @@ async def passthrough_video(input_path, output_path, ffmpeg_path="ffmpeg",
         raise EncodingError("Passthrough validation failed: an unexpected audio stream was added.")
     plan = BitratePlan(0, source.video_bitrate_bps or 0, None, 1.0, False)
     return source, result, plan
+
+async def media_information(input_path, ffprobe_path="ffprobe"):
+    """Return full ffprobe metadata, including all streams and container fields."""
+    stdout, _ = await _run_process(ffprobe_path, "-v", "error", "-show_format",
+                                   "-show_streams", "-show_chapters", "-of", "json",
+                                   str(input_path), timeout_seconds=60)
+    try:
+        data = json.loads(stdout)
+        if not isinstance(data, dict) or not data.get("streams"):
+            raise ValueError("No streams")
+        return data
+    except (ValueError, TypeError) as exc:
+        raise EncodingError("Could not read media metadata.") from exc
+
+
+async def media_stream_sizes(input_path, ffprobe_path="ffprobe"):
+    """Sum encoded packet payload sizes per stream; container overhead is excluded."""
+    process = await asyncio.create_subprocess_exec(
+        ffprobe_path, "-v", "error", "-show_entries", "packet=stream_index,size",
+        "-of", "csv=p=0", str(input_path), stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL)
+    sizes = {}
+    async def consume():
+        while line := await process.stdout.readline():
+            fields = line.decode("ascii", errors="ignore").strip().split(",")
+            if len(fields) >= 2:
+                try:
+                    index, size = int(fields[0]), int(fields[1])
+                    sizes[index] = sizes.get(index, 0) + size
+                except ValueError:
+                    pass
+        await process.wait()
+    try:
+        await asyncio.wait_for(consume(), timeout=120)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+        raise
+    if process.returncode:
+        raise EncodingError("Could not inspect media packet sizes.")
+    return sizes
+
+
+async def extract_audio(input_path, output_path, codec, bitrate, ffmpeg_path="ffmpeg", ffprobe_path="ffprobe"):
+    if codec not in {"opus", "aac"}:
+        raise EncodingError("Unsupported audio codec.")
+    source = await probe_video(input_path, ffprobe_path)
+    if not source.has_audio:
+        raise EncodingError("The source has no audio stream.")
+    encoder = "libopus" if codec == "opus" else "aac"
+    options = ["-vbr", "off", "-application", "audio"] if codec == "opus" else []
+    await _run_process(ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error", "-nostdin",
+                       "-i", str(input_path), "-map", "0:a:0", "-vn", "-sn", "-dn",
+                       "-c:a", encoder, "-b:a", f"{int(bitrate)}k", *options,
+                       "-f", "opus" if codec == "opus" else "adts", str(output_path),
+                       timeout_seconds=1800, capture_stdout=False)
+    output = Path(output_path)
+    if not output.exists() or not output.stat().st_size:
+        raise EncodingError("No audio output was created.")
+    if output.stat().st_size > MAX_OUTPUT_BYTES:
+        raise EncodingError("The audio output exceeds the 48 MB delivery limit.")

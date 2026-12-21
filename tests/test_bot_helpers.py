@@ -24,11 +24,11 @@ class ForwardCommentLevelTests(unittest.TestCase):
         self.assertEqual(_resolve_profile(None, 1, -1).name, "Passthrough")
         buttons = video_keyboard("abc").inline_keyboard[1]
         self.assertEqual([button.text for button in buttons],
-                         ["Passthrough", "Gif MQ", "Gif LQ", "0 (Custum)"])
+                         ["Passthrough", "Opus", "AAC", "MediaInfo"])
         self.assertEqual(video_keyboard("abc").inline_keyboard[2][0].text, "❌ Cancel")
         self.assertEqual(
-            [button.text for button in profile_keyboard().inline_keyboard[1] + profile_keyboard().inline_keyboard[2]],
-            ["Gif LQ", "Gif MQ", "0 Custom", "Passthrough"],
+            [button.text for button in profile_keyboard().inline_keyboard[1]],
+            ["Passthrough", "Opus", "AAC", "MediaInfo"],
         )
 
     def test_custom_editor_is_one_button_only_menu_with_save_row(self):
@@ -140,8 +140,15 @@ class CustomProfileResolutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             store = SettingsStore(f"{folder}/settings.sqlite3")
             self.assertEqual(_default_profile_choice(store, 10, -1), (-1, True, "Passthrough"))
-            self.assertEqual(_default_profile_choice(store, 10, -2), (1, False, "Gif LQ"))
-            self.assertEqual(_default_profile_choice(store, 10, -3), (2, False, "Gif MQ"))
+            self.assertEqual(_default_profile_choice(store, 10, -2)[0], 2)
+            self.assertEqual(_default_profile_choice(store, 10, -3)[0], 2)
+            for pid, name, rate in [(-4, "Opus", 15), (-5, "AAC", 48), (-6, "MediaInfo", 0)]:
+                self.assertEqual(_default_profile_choice(store, 10, pid), (pid, True, name))
+                self.assertEqual(_resolve_profile(store, 10, pid).audio_bitrate_kbps, rate)
+            store.save_level_profile(10, -4, {"audio": "56"})
+            store.save_level_profile(10, -5, {"audio": "64"})
+            self.assertEqual(_resolve_profile(store, 10, -4).audio_bitrate_kbps, 56)
+            self.assertEqual(_resolve_profile(store, 10, -5).audio_bitrate_kbps, 64)
             self.assertEqual(_default_profile_choice(store, 10, 0), (0, True, "Compression Level: 0 (Custum)"))
             store.save_custom_profile(10, {
                 "codec": "x264", "bitrate": "180", "resolution": "360",
@@ -273,3 +280,24 @@ class CustomProfileResolutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class NewMediaMenuTests(unittest.TestCase):
+    def test_audio_editor_and_storage_order(self):
+        for codec, rates in [("Opus", [15, 25, 40, 56]), ("AAC", [40, 48, 56, 64])]:
+            keyboard = _level_editor_keyboard("abc", {"_audio_codec": codec, "audio": str(rates[0])})
+            self.assertEqual(len(keyboard.inline_keyboard[0]), 4)
+            self.assertTrue(all(f"{rate} kbps" in button.text
+                                for rate, button in zip(rates, keyboard.inline_keyboard[0])))
+        labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
+        self.assertEqual(labels[labels.index("Help") + 1:labels.index("Captions Types")], ["Clean Storage"])
+        self.assertEqual(profile_keyboard().inline_keyboard[0][0].text, "0 (Custom)")
+
+    def test_media_report(self):
+        from bot import _media_info_text
+        from pathlib import Path
+        with tempfile.NamedTemporaryFile() as f:
+            report = _media_info_text({"format": {"duration": "12"}, "streams": [
+                {"index": 0, "codec_type": "video", "width": 1920, "avg_frame_rate": "30/1",
+                 "tags": {"NUMBER_OF_BYTES": "123"}}]}, Path(f.name))
+        for value in ("duration: 12", "width: 1920", "avg_frame_rate: 30/1", "stream_size: 123"):
+            self.assertIn(value, report)
