@@ -1611,7 +1611,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         profile_id = -1
         include_audio = True
         display_name = "Passthrough"
-     else:
+    else:
         try:
             profile_id = int(parts[2]) if action == "enc" else store.get_default_profile(chat_id)
         except (ValueError, IndexError):
@@ -1868,11 +1868,18 @@ async def process_video(pending, profile, status_message,
                 filename = _output_filename(file_name)
                 if profile.profile_id in {-4, -5}:
                     filename = Path(filename).stem + (".opus" if profile.profile_id == -4 else ".aac")
-                    with output_path.open("rb") as output_file:
-                        await original_message.reply_audio(
-                            audio=InputFile(output_file, filename=filename), **caption_kwargs,
-                            reply_parameters=ReplyParameters(message_id=original_message.message_id),
-                            read_timeout=300, write_timeout=300, connect_timeout=60)
+                    try:
+                        with output_path.open("rb") as output_file:
+                            await original_message.reply_audio(
+                                audio=InputFile(output_file, filename=filename), **caption_kwargs,
+                                reply_parameters=ReplyParameters(message_id=original_message.message_id),
+                                read_timeout=300, write_timeout=300, connect_timeout=60)
+                    except TelegramError:
+                        with output_path.open("rb") as output_file:
+                            await original_message.reply_document(
+                                document=InputFile(output_file, filename=filename), **caption_kwargs,
+                                reply_parameters=ReplyParameters(message_id=original_message.message_id),
+                                read_timeout=300, write_timeout=300, connect_timeout=60)
                 else:
                     try:
                         with output_path.open("rb") as output_file:
