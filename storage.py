@@ -90,6 +90,13 @@ class SettingsStore:
             "CREATE INDEX IF NOT EXISTS idx_video_jobs_state_order ON video_jobs(state, queue_order)"
         )
 
+        self._connection.execute("""
+            CREATE TABLE IF NOT EXISTS completed_encodes (
+                file_key TEXT NOT NULL, profile_key TEXT NOT NULL,
+                completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (file_key, profile_key)
+            )
+        """)
         self._connection.commit()
 
         # Import the existing environment allowlist once, preserving access on upgrade.
@@ -319,6 +326,17 @@ class SettingsStore:
 
     def delete_video_job(self, token):
         self._connection.execute("DELETE FROM video_jobs WHERE token = ?", (token,))
+        self._connection.commit()
+
+    def encode_completed(self, file_key, profile_key):
+        return self._connection.execute(
+            "SELECT 1 FROM completed_encodes WHERE file_key=? AND profile_key=?",
+            (file_key, profile_key)).fetchone() is not None
+
+    def mark_encode_completed(self, file_key, profile_key):
+        self._connection.execute(
+            "INSERT OR REPLACE INTO completed_encodes(file_key, profile_key) VALUES (?, ?)",
+            (file_key, profile_key))
         self._connection.commit()
 
     def close(self) -> None:

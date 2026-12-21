@@ -1,18 +1,25 @@
-"""Small, time-limited cache for Telegram source videos."""
+"""Time-limited source cache and bounded Telegram download retries."""
+import asyncio
+import errno
 import hashlib
+import logging
 import os
+import shutil
 import tempfile
 import time
 from pathlib import Path
 
-CACHE_TTL_SECONDS = 30 * 60
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TimedOut
+
+logger = logging.getLogger("anymedia.cache")
+CACHE_TTL_SECONDS = 10 * 60
 CACHE_DIR = Path(os.getenv("ANYVID_CACHE_DIR", str(Path(tempfile.gettempdir()) / "anyvid_cache")))
+ACTIVE_PATHS = set()
 
 
 def _cache_path(file_unique_id, file_id, cache_dir=None):
     key = str(file_unique_id or file_id)
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return Path(cache_dir or CACHE_DIR) / f"{digest}.bin"
+    return Path(cache_dir or CACHE_DIR) / (hashlib.sha256(key.encode()).hexdigest() + ".bin")
 
 
 def cleanup_expired_cache(cache_dir=None, ttl_seconds=CACHE_TTL_SECONDS, now=None):
@@ -22,22 +29,50 @@ def cleanup_expired_cache(cache_dir=None, ttl_seconds=CACHE_TTL_SECONDS, now=Non
     current = time.time() if now is None else float(now)
     removed = 0
     for path in directory.iterdir():
-        if not path.is_file():
+        if path in ACTIVE_PATHS or not path.is_file():
             continue
         try:
             if current - path.stat().st_mtime >= ttl_seconds:
                 path.unlink()
                 removed += 1
-        except FileNotFoundError:
-            pass
         except OSError:
             continue
     return removed
 
 
+def mark_completed(path):
+    """Start the retention window at completion, not at download."""
+    path = Path(path)
+    if path.exists():
+        os.utime(path, None)
+
+
+def disk_wait_seconds(required, directory=None, now=None):
+    """Return seconds until enough expired cache can be reclaimed, or None if impossible."""
+    directory = Path(directory or CACHE_DIR)
+    directory.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(directory).free
+    if free >= required:
+        return 0
+    current = time.time() if now is None else now
+    candidates = []
+    for path in directory.glob("*.bin"):
+        if path in ACTIVE_PATHS:
+            continue
+        try:
+            stat = path.stat()
+            candidates.append((max(0, stat.st_mtime + CACHE_TTL_SECONDS - current), stat.st_size))
+        except OSError:
+            continue
+    for delay, size in sorted(candidates):
+        free += size
+        if free >= required:
+            return max(1, int(delay + 0.999))
+    return None
+
+
 async def get_cached_telegram_file(bot, file_id, file_unique_id=None,
                                    cache_dir=None, ttl_seconds=CACHE_TTL_SECONDS):
-    """Return (local_path, cache_hit); expiry is measured from initial download."""
     directory = Path(cache_dir or CACHE_DIR)
     directory.mkdir(parents=True, exist_ok=True)
     path = _cache_path(file_unique_id, file_id, directory)
@@ -49,14 +84,30 @@ async def get_cached_telegram_file(bot, file_id, file_unique_id=None,
             pass
         path.unlink(missing_ok=True)
     partial = path.with_suffix(".part")
-    partial.unlink(missing_ok=True)
-    try:
-        telegram_file = await bot.get_file(file_id)
-        await telegram_file.download_to_drive(custom_path=str(partial))
-        if not partial.exists() or partial.stat().st_size == 0:
-            raise OSError("Telegram download completed without creating a source file.")
-        os.replace(partial, path)
-        return path, False
-    except Exception:
+    for attempt in range(4):
         partial.unlink(missing_ok=True)
-        raise
+        stage = "get_file"
+        try:
+            telegram_file = await bot.get_file(file_id)
+            stage = "download"
+            await telegram_file.download_to_drive(custom_path=str(partial))
+            if not partial.exists() or partial.stat().st_size == 0:
+                raise OSError("Telegram download produced an empty file")
+            os.replace(partial, path)
+            return path, False
+        except asyncio.CancelledError:
+            partial.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            partial.unlink(missing_ok=True)
+            transient = isinstance(exc, (NetworkError, TimedOut, RetryAfter, OSError))
+            if isinstance(exc, (BadRequest, Forbidden)) or getattr(exc, "errno", None) == errno.ENOSPC:
+                transient = False
+            logger.warning("Download stage=%s attempt=%s type=%s errno=%s",
+                           stage, attempt + 1, type(exc).__name__, getattr(exc, "errno", None))
+            if not transient or attempt == 3:
+                raise
+            delay = 2 ** (attempt + 1)
+            if isinstance(exc, RetryAfter):
+                delay = max(delay, float(exc.retry_after))
+            await asyncio.sleep(min(delay, 30))
