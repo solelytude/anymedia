@@ -1585,6 +1585,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             action == "use" and display_name in {"Gif LQ", "Gif MQ"}):
         display_name = _profile_display_name(profile_id)
     selected_profile = _resolve_profile(store, chat_id, profile_id)
+    if selected_profile and display_name == "Gif LQ":
+        selected_profile = replace(selected_profile, use_two_pass=False)
     if selected_profile and await _already_processing(context.application, job, selected_profile, include_audio):
         store.update_video_job(token, state="cancelled")
         if not job.selection.done():
@@ -1939,7 +1941,7 @@ async def _cache_cleanup_worker():
                 logger.info("Removed %s expired cached source file(s).", removed)
         except Exception:
             logger.exception("Cache cleanup failed.")
-        await asyncio.sleep(60)
+        await asyncio.sleep(10)
 
 
 def main():
