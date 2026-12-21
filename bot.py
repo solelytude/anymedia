@@ -23,9 +23,10 @@ from telegram.error import BadRequest, TelegramError
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
-from encoder import EncodingError, encode_profile, passthrough_video, probe_video
+from encoder import (EncodingError, encode_profile, passthrough_video, probe_video,
+                     extract_audio, media_information, media_stream_sizes)
 from file_cache import (ACTIVE_PATHS, CACHE_DIR, CACHE_TTL_SECONDS, _cache_path,
-                        cleanup_expired_cache, disk_wait_seconds, get_cached_telegram_file, mark_completed)
+                        cleanup_expired_cache, disk_wait_seconds, get_cached_telegram_file, mark_completed, clean_storage)
 from profiles import CUSTOM_PROFILE_ID, DEFAULT_PROFILE_ID, EncodingProfile, PROFILES
 from storage import SettingsStore
 from resource_monitor import ProcessTreeResourceMonitor
@@ -141,10 +142,8 @@ CUSTOM_DIMENSIONS = {"240": 426, "360": 640, "480": 854, "540": 960, "720": 1280
 def _profile_display_name(profile_id):
     if profile_id == -1:
         return "Passthrough"
-    if profile_id == -2:
-        return "Gif LQ"
-    if profile_id == -3:
-        return "Gif MQ"
+    if profile_id in {-4, -5, -6}:
+        return {-4: "Opus", -5: "AAC", -6: "MediaInfo"}[profile_id]
     if profile_id == CUSTOM_PROFILE_ID:
         return "Compression Level: 0 (Custum)"
     return f"Compression Level: {6 - profile_id}"
@@ -153,18 +152,28 @@ def _profile_display_name(profile_id):
 def _default_profile_choice(store, chat_id, profile_id=None):
     if profile_id is None:
         profile_id = store.get_default_profile(chat_id)
-    if profile_id == -2:
-        return 1, False, "Gif LQ"
-    if profile_id == -3:
-        return 2, False, "Gif MQ"
-    if profile_id == -1:
-        return -1, True, "Passthrough"
+    if profile_id in {-2, -3}:
+        profile_id = DEFAULT_PROFILE_ID
+    if profile_id in {-1, -4, -5, -6}:
+        return profile_id, True, _profile_display_name(profile_id)
     if profile_id not in PROFILES and profile_id != CUSTOM_PROFILE_ID:
         profile_id = DEFAULT_PROFILE_ID
     return profile_id, True, _profile_display_name(profile_id)
 
 
 def _resolve_profile(store, chat_id, profile_id):
+    if profile_id in {-4, -5, -6}:
+        name = {-4: "Opus", -5: "AAC", -6: "MediaInfo"}[profile_id]
+        saved = store.get_level_profile(chat_id, profile_id) if store else None
+        allowed = {-4: {15, 25, 40, 56}, -5: {40, 48, 56, 64}, -6: {0}}[profile_id]
+        default = {-4: 15, -5: 48, -6: 0}[profile_id]
+        try:
+            rate = int((saved or {}).get("audio", default))
+        except (ValueError, TypeError):
+            rate = default
+        if rate not in allowed:
+            rate = default
+        return EncodingProfile(profile_id, name, name, 0, rate, 0, False)
     if profile_id == -1:
         return EncodingProfile(-1, "Passthrough", "Video copy · Opus 20 kbps",
                                0, 20, 0, False)
@@ -262,33 +271,46 @@ def _custom_profile_summary(config):
 
 
 def profile_keyboard(current=None):
-    rows = [[InlineKeyboardButton(
-        ("✓ " if current == profile_id else "") + f"Level {6 - profile_id}",
-        callback_data=f"default:{profile_id}")
-        for profile_id in sorted(PROFILES, reverse=True)]]
-    rows.extend([
-        [InlineKeyboardButton(("✓ " if current == -2 else "") + "Gif LQ", callback_data="default:-2"),
-         InlineKeyboardButton(("✓ " if current == -3 else "") + "Gif MQ", callback_data="default:-3")],
-        [InlineKeyboardButton(("✓ " if current == 0 else "") + "0 Custom", callback_data="default:0"),
-         InlineKeyboardButton(("✓ " if current == -1 else "") + "Passthrough", callback_data="default:-1")],
+    def button(pid, label):
+        return InlineKeyboardButton(("✓ " if current == pid else "") + label,
+                                    callback_data=f"default:{pid}")
+    return InlineKeyboardMarkup([
+        [button(0, "0 (Custom)")] + [button(pid, f"Level {6-pid}") for pid in sorted(PROFILES, reverse=True)],
+        [button(-1, "Passthrough"), button(-4, "Opus"), button(-5, "AAC"), button(-6, "MediaInfo")],
     ])
-    return InlineKeyboardMarkup(rows)
+
 
 def video_keyboard(token):
-    levels = [
-        InlineKeyboardButton(str(6 - profile_id), callback_data=f"enc:{token}:{profile_id}")
-        for profile_id in sorted(PROFILES, reverse=True)
-    ]
+    levels = [InlineKeyboardButton("0 (Custom)", callback_data=f"enc:{token}:0")]
+    levels += [InlineKeyboardButton(str(6 - pid), callback_data=f"enc:{token}:{pid}")
+               for pid in sorted(PROFILES, reverse=True)]
     return InlineKeyboardMarkup([
         levels,
-        [
-            InlineKeyboardButton("Passthrough", callback_data=f"passthrough:{token}"),
-            InlineKeyboardButton("Gif MQ", callback_data=f"gif:{token}:mq"),
-            InlineKeyboardButton("Gif LQ", callback_data=f"gif:{token}:lq"),
-            InlineKeyboardButton("0 (Custum)", callback_data=f"enc:{token}:0"),
-        ],
+        [InlineKeyboardButton(label, callback_data=f"enc:{token}:{pid}")
+         for pid, label in [(-1, "Passthrough"), (-4, "Opus"), (-5, "AAC"), (-6, "MediaInfo")]],
         [InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
     ])
+
+
+def _media_info_text(data, input_path):
+    fmt = data.get("format", {})
+    lines = ["MediaInfo", f"Size: {Path(input_path).stat().st_size} bytes"]
+    for key in ("format_name", "format_long_name", "duration", "bit_rate", "start_time", "nb_streams"):
+        if key in fmt:
+            lines.append(f"{key}: {fmt[key]}")
+    for stream in data.get("streams", []):
+        lines.append(f"\nStream #{stream.get('index', '?')} ({stream.get('codec_type', 'unknown')})")
+        for key in ("codec_name", "codec_long_name", "profile", "width", "height",
+                    "pix_fmt", "sample_rate", "channels", "channel_layout", "duration",
+                    "bit_rate", "max_bit_rate", "avg_frame_rate", "r_frame_rate",
+                    "nb_frames", "start_time", "time_base", "disposition", "tags"):
+            if key in stream:
+                lines.append(f"{key}: {stream[key]}")
+        lines.append("stream_size: " + str(stream.get("tags", {}).get("NUMBER_OF_BYTES", "Unavailable")))
+    if data.get("chapters"):
+        lines.append(f"Chapters: {len(data['chapters'])}")
+    return "\n".join(lines)
+
 
 def _mb(size):
     return f"{size / (1024 * 1024):.1f} MB"
@@ -374,8 +396,9 @@ def _options_keyboard(is_admin=False):
         [InlineKeyboardButton("Default Compression", callback_data="option:default")],
         [InlineKeyboardButton("Custom Level", callback_data="option:custom")],
         [InlineKeyboardButton("Levels Editor", callback_data="option:editor")],
-        [InlineKeyboardButton("Captions Types", callback_data="option:captions")],
         [InlineKeyboardButton("Help", callback_data="option:help")],
+        [InlineKeyboardButton("Clean Storage", callback_data="option:clean")],
+        [InlineKeyboardButton("Captions Types", callback_data="option:captions")],
     ]
     if is_admin:
         rows.insert(0, [InlineKeyboardButton("Manage Users", callback_data="option:users")])
@@ -461,15 +484,10 @@ def _encoding_levels_text(store=None, chat_id=None):
             f"Audio: Opus {custom.audio_bitrate_kbps} kbps\n"
             f"Preset: {custom.preset.title()}  |  "
             f"{'2-Pass' if custom.use_two_pass else '1-Pass'}")
-    gif_mq = _resolve_profile(store, chat_id, 2)
-    gif_lq = _resolve_profile(store, chat_id, 1)
-    sections.append(
-        f"<b>Gif MQ</b>\nLevel 4 settings · "
-        f"{resolution_names.get(gif_mq.max_dimension, 'Unknown')} · silent MP4 · "
-        f"{'2-Pass' if gif_mq.use_two_pass else '1-Pass'}.")
-    sections.append(
-        f"<b>Gif LQ</b>\nLevel 5 settings · "
-        f"{resolution_names.get(gif_lq.max_dimension, 'Unknown')} · silent MP4 · 1-Pass.")
+    for pid, name in ((-4, "Opus"), (-5, "AAC")):
+        rate = _resolve_profile(store, chat_id, pid).audio_bitrate_kbps
+        sections.append(f"<b>{name}</b>\nAudio extraction · {rate} kbps")
+    sections.append("<b>MediaInfo</b>\nReports container and stream metadata.")
     sections.append(
         "<b>Passthrough</b>\nCopies the original video stream and converts audio to Opus 20 kbps.")
     return "\n\n".join(sections)
@@ -504,7 +522,12 @@ def _base_level_config(profile_id):
 
 
 def _level_editor_keyboard(token, config):
-    rows = [[InlineKeyboardButton(
+    if config.get("_audio_codec"):
+        rates = (15, 25, 40, 56) if config["_audio_codec"] == "Opus" else (40, 48, 56, 64)
+        rows = [[InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{rate} kbps",
+                 callback_data=f"le:{token}:audio:{rate}") for rate in rates]]
+    else:
+        rows = [[InlineKeyboardButton(
         ("✓ " if value == config[key] else "") + label,
         callback_data=f"le:{token}:{key}:{value}") for value, label in options]
         for key, options in LEVEL_EDITOR_ROWS.items()]
@@ -519,6 +542,8 @@ async def _show_levels_editor(query, context):
     context.user_data.pop("levels_editor", None)
     rows = [[InlineKeyboardButton(f"Level {6 - pid}", callback_data=f"lelevel:{pid}")]
             for pid in sorted(PROFILES, reverse=True)]
+    rows.append([InlineKeyboardButton("Opus", callback_data="lelevel:-4"),
+                 InlineKeyboardButton("AAC", callback_data="lelevel:-5")])
     rows.append([InlineKeyboardButton("⬅️ Back", callback_data="option:back")])
     await query.edit_message_text("Levels Editor\nChoose a predefined level:",
                                   reply_markup=InlineKeyboardMarkup(rows))
@@ -569,7 +594,7 @@ async def show_default_compression(update: Update, context: ContextTypes.DEFAULT
     chat_id = update.effective_chat.id
     store = context.application.bot_data["store"]
     current = store.get_default_profile(chat_id)
-    current_name = {-1: "Passthrough", -2: "Gif LQ", -3: "Gif MQ", 0: "0 Custom"}.get(
+    current_name = {-1: "Passthrough", -4: "Opus", -5: "AAC", -6: "MediaInfo", 0: "0 Custom"}.get(
         current, PROFILES.get(current, PROFILES[DEFAULT_PROFILE_ID]).name)
     await update.effective_message.reply_text(
         f"Current default: {current_name}\nChoose your default encoding profile:",
@@ -1319,7 +1344,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(parts) < 2:
         return
     action = parts[0]
-    video_selection_action = action in {"enc", "use", "gif", "passthrough"}
+    video_selection_action = action in {"enc", "use", "passthrough"}
     if not video_selection_action:
         try:
             await query.answer()
@@ -1361,6 +1386,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup=_caption_types_keyboard(caption_type))
         elif target == "help":
             await query.edit_message_text("Help", reply_markup=_help_keyboard())
+        elif target == "clean":
+            if not _is_admin(update):
+                await query.edit_message_text("Administrator only.")
+                return
+            await query.edit_message_text("Do you want to empty the storage?",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("Yes", callback_data="clean:yes"),
+                    InlineKeyboardButton("No", callback_data="clean:no")]]))
         elif target == "cancel":
             context.user_data.pop("custom_level_editor", None)
             context.user_data.pop("levels_editor", None)
@@ -1370,6 +1403,17 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("user_admin_action", None)
             await query.edit_message_text(
                 "User management", reply_markup=_users_panel_keyboard())
+        return
+    if action == "clean":
+        if not _is_admin(update):
+            await query.edit_message_text("Administrator only.")
+            return
+        if parts[1] == "yes":
+            count, freed = clean_storage()
+            message = f"Storage cleaned: {count} cached file(s), {_mb(freed)} freed. Active files were kept."
+        else:
+            message = "Storage cleanup cancelled."
+        await query.edit_message_text(message, reply_markup=_options_keyboard(True))
         return
     if action == "help":
         target = parts[1] if len(parts) > 1 else ""
@@ -1411,16 +1455,20 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             profile_id = int(parts[1])
         except (ValueError, IndexError):
             return
-        if profile_id not in PROFILES:
+        if profile_id not in PROFILES and profile_id not in {-4, -5}:
             return
         token = uuid.uuid4().hex[:8]
-        config = store.get_level_profile(chat_id, profile_id) or _base_level_config(profile_id)
+        if profile_id in {-4, -5}:
+            config = {"_audio_codec": "Opus" if profile_id == -4 else "AAC",
+                      "audio": str(_resolve_profile(store, chat_id, profile_id).audio_bitrate_kbps)}
+        else:
+            config = store.get_level_profile(chat_id, profile_id) or _base_level_config(profile_id)
         context.user_data["levels_editor"] = {
             "token": token, "profile_id": profile_id, "config": dict(config),
             "message_id": query.message.message_id,
         }
         await query.edit_message_text(
-            f"Levels Editor  |  Level {6 - profile_id}",
+            f"Levels Editor  |  { {-4: 'Opus', -5: 'AAC'}.get(profile_id, f'Level {6 - profile_id}') }",
             reply_markup=_level_editor_keyboard(token, config))
         return
     if action in {"le", "les"}:
@@ -1433,7 +1481,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if len(parts) != 4:
                 return
             key, value = parts[2], parts[3]
-            if key not in LEVEL_EDITOR_ROWS or value not in dict(LEVEL_EDITOR_ROWS[key]):
+            if session["profile_id"] in {-4, -5}:
+                rates = {15, 25, 40, 56} if session["profile_id"] == -4 else {40, 48, 56, 64}
+                if key != "audio" or value not in {str(rate) for rate in rates}:
+                    return
+            elif key not in LEVEL_EDITOR_ROWS or value not in dict(LEVEL_EDITOR_ROWS[key]):
                 return
             session["config"][key] = value
             await query.edit_message_reply_markup(
@@ -1441,7 +1493,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         store.save_level_profile(chat_id, session["profile_id"], session["config"])
         await query.edit_message_text(
-            f"Level {6 - session['profile_id']} settings saved.",
+            f"{ {-4: 'Opus', -5: 'AAC'}.get(session['profile_id'], 'Level ' + str(6 - session['profile_id'])) } settings saved.",
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("⬅️ Back to Levels Editor", callback_data="option:editor")]]))
         context.user_data.pop("levels_editor", None)
@@ -1524,7 +1576,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             profile_id = int(parts[1])
         except (ValueError, IndexError):
             return
-        if profile_id not in PROFILES and profile_id not in {-1, -2, -3, 0}:
+        if profile_id not in PROFILES and profile_id not in {-1, -4, -5, -6, 0}:
             await query.edit_message_text("This profile is not available.")
             return
         store.set_default_profile(chat_id, profile_id)
@@ -1544,7 +1596,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except TelegramError:
             pass
         return
-    if action not in {"enc", "use", "gif", "passthrough"}:
+    if action not in {"enc", "use", "passthrough"}:
         return
     token = parts[1]
     job = pending_videos.get(token)
@@ -1559,31 +1611,21 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         profile_id = -1
         include_audio = True
         display_name = "Passthrough"
-    elif action == "gif":
-        gif_level = parts[2].lower() if len(parts) > 2 else ""
-        if gif_level not in {"lq", "mq"}:
-            return
-        profile_id = 1 if gif_level == "lq" else 2
-        display_name = "Gif LQ" if gif_level == "lq" else "Gif MQ"
-    else:
+     else:
         try:
             profile_id = int(parts[2]) if action == "enc" else store.get_default_profile(chat_id)
         except (ValueError, IndexError):
             return
         display_name = f"Compression Level: {6 - profile_id}"
-        if action == "use" and profile_id == -2:
-            profile_id, include_audio, display_name = 1, False, "Gif LQ"
-        elif action == "use" and profile_id == -3:
-            profile_id, include_audio, display_name = 2, False, "Gif MQ"
-    if profile_id == -1:
+        if profile_id in {-2, -3}:
+            profile_id = DEFAULT_PROFILE_ID
+    if profile_id in {-1, -4, -5, -6}:
         pass
     elif profile_id == CUSTOM_PROFILE_ID:
         pass
     elif profile_id not in PROFILES:
         profile_id = DEFAULT_PROFILE_ID
-    if action not in {"gif", "passthrough"} and not (
-            action == "use" and display_name in {"Gif LQ", "Gif MQ"}):
-        display_name = _profile_display_name(profile_id)
+    display_name = _profile_display_name(profile_id)
     selected_profile = _resolve_profile(store, chat_id, profile_id)
     if selected_profile and display_name == "Gif LQ":
         selected_profile = replace(selected_profile, use_two_pass=False)
@@ -1689,9 +1731,7 @@ async def process_video(pending, profile, status_message,
                 multiple = len(USER_STORE.list_video_jobs(("queued", "waiting_selection", "processing"))) > 1
                 level_label = display_name or f"Compression Level: {6 - profile.profile_id}"
                 estimate_info = await probe_video(str(input_path), ffprobe_path=FFPROBE_PATH)
-                status_text = ("🗜 Encoding... " + level_label +
-                               "\nFinishing: Around " + _estimated_finish(estimate_info, profile) +
-                               _status_suffix(multiple=multiple))
+                status_text = "🗜 Encoding... " + level_label + _status_suffix(multiple=multiple)
                 if status_message:
                     try:
                         await status_message.edit_text(
@@ -1699,8 +1739,38 @@ async def process_video(pending, profile, status_message,
                         reply_markup=_cancel_keyboard(job_token) if job_token else None)
                     except TelegramError:
                         logger.warning("Could not update encoding status.")
+                progress_start = time.monotonic()
+                progress_pass = 0
+                progress_bucket = -1
+                last_progress_update = 0.0
+                async def report_progress(fraction, pass_number, passes):
+                    nonlocal progress_start, progress_pass, progress_bucket, last_progress_update
+                    now = time.monotonic()
+                    if progress_pass != pass_number:
+                        progress_pass, progress_start, progress_bucket = pass_number, now, -1
+                    bucket = int(fraction * 20)
+                    if bucket < 1 or bucket <= progress_bucket or not status_message:
+                        return
+                    if last_progress_update and now - last_progress_update < 10:
+                        return
+                    progress_bucket, last_progress_update = bucket, now
+                    elapsed = now - progress_start
+                    remaining = elapsed * max(0, 1 - fraction) / max(fraction, 0.05)
+                    if passes == 2 and pass_number == 1:
+                        remaining += elapsed / max(fraction, 0.05)
+                    try:
+                        zone = ZoneInfo(os.getenv("ANYMEDIA_TIMEZONE", "Asia/Tehran"))
+                    except Exception:
+                        zone = ZoneInfo("UTC")
+                    finish = datetime.fromtimestamp(time.time() + remaining, zone).strftime("%H:%M")
+                    try:
+                        await status_message.edit_text(
+                            f"🗜 Encoding... {level_label}\n⏰ Finishing: Around {finish}",
+                            reply_markup=_cancel_keyboard(job_token) if job_token else None)
+                    except TelegramError:
+                        pass
                 automatic_passthrough_reason = None
-                if profile.profile_id != -1 and not (display_name or "").startswith("Gif "):
+                if profile.profile_id > 0 or profile.profile_id == 0:
                     probe = await probe_video(str(input_path), ffprobe_path=FFPROBE_PATH)
                     threshold_kbps = (profile.video_bitrate_kbps
                                        if profile.video_bitrate_kbps is not None
@@ -1719,7 +1789,35 @@ async def process_video(pending, profile, status_message,
                 resource_monitor = ProcessTreeResourceMonitor()
                 await resource_monitor.start()
                 try:
-                    if profile.profile_id == -1:
+                    if profile.profile_id == -6:
+                        metadata = await media_information(str(input_path), FFPROBE_PATH)
+                        try:
+                            sizes = await media_stream_sizes(str(input_path), FFPROBE_PATH)
+                            for stream in metadata.get("streams", []):
+                                index = stream.get("index")
+                                if index in sizes:
+                                    stream.setdefault("tags", {})["NUMBER_OF_BYTES"] = str(sizes[index])
+                        except (EncodingError, asyncio.TimeoutError):
+                            logger.warning("Stream packet sizes unavailable.")
+                        report = _media_info_text(metadata, input_path)
+                        for offset in range(0, len(report), 3500):
+                            await original_message.reply_text(report[offset:offset+3500],
+                                reply_parameters=ReplyParameters(message_id=original_message.message_id))
+                        stage = "upload"
+                        mark_completed(input_path)
+                        if status_message:
+                            try:
+                                await status_message.delete()
+                            except TelegramError:
+                                pass
+                        return
+                    if profile.profile_id in {-4, -5}:
+                        codec = "opus" if profile.profile_id == -4 else "aac"
+                        output_path = work_dir / f"audio.{codec}"
+                        await extract_audio(str(input_path), str(output_path), codec,
+                            profile.audio_bitrate_kbps, FFMPEG_PATH, FFPROBE_PATH)
+                        source_info = output_info = bitrate_plan = None
+                    elif profile.profile_id == -1:
                         source_info, output_info, bitrate_plan = await passthrough_video(
                             str(input_path), str(output_path),
                             ffmpeg_path=FFMPEG_PATH, ffprobe_path=FFPROBE_PATH,
@@ -1735,7 +1833,7 @@ async def process_video(pending, profile, status_message,
                             include_audio=include_audio,
                             video_codec=profile.video_codec,
                             video_bitrate_kbps=profile.video_bitrate_kbps,
-                            preset=profile.preset)
+                            preset=profile.preset, progress_callback=report_progress)
                 finally:
                     resource_usage = await resource_monitor.stop()
                 stage = "upload"
@@ -1749,7 +1847,9 @@ async def process_video(pending, profile, status_message,
                         logger.warning("Could not update upload status.")
                 caption_type = context.bot_data["store"].get_caption_type(pending[0])
                 caption_kwargs = {}
-                if caption_type == "specs":
+                if profile.profile_id in {-4, -5}:
+                    caption_kwargs = {"caption": f"{profile.name} · {profile.audio_bitrate_kbps} kbps"}
+                elif caption_type == "specs":
                     caption_kwargs = {
                         "caption": _caption(
                             profile, source_info, output_info, display_name,
@@ -1766,23 +1866,31 @@ async def process_video(pending, profile, status_message,
                         if original_entities:
                             caption_kwargs["caption_entities"] = original_entities
                 filename = _output_filename(file_name)
-                try:
+                if profile.profile_id in {-4, -5}:
+                    filename = Path(filename).stem + (".opus" if profile.profile_id == -4 else ".aac")
                     with output_path.open("rb") as output_file:
-                        await original_message.reply_video(
-                            video=InputFile(output_file, filename=filename),
-                            **caption_kwargs,
-                            reply_parameters=ReplyParameters(message_id=original_message.message_id),
-                            supports_streaming=True, read_timeout=300,
-                            write_timeout=300, connect_timeout=60)
-                except (BadRequest, TelegramError) as send_error:
-                    logger.warning("sendVideo failed; retrying as document (%s)",
-                                   type(send_error).__name__)
-                    with output_path.open("rb") as output_file:
-                        await original_message.reply_document(
-                            document=InputFile(output_file, filename=filename),
-                            **caption_kwargs,
+                        await original_message.reply_audio(
+                            audio=InputFile(output_file, filename=filename), **caption_kwargs,
                             reply_parameters=ReplyParameters(message_id=original_message.message_id),
                             read_timeout=300, write_timeout=300, connect_timeout=60)
+                else:
+                    try:
+                        with output_path.open("rb") as output_file:
+                                await original_message.reply_video(
+                                video=InputFile(output_file, filename=filename),
+                                **caption_kwargs,
+                                reply_parameters=ReplyParameters(message_id=original_message.message_id),
+                                supports_streaming=True, read_timeout=300,
+                                write_timeout=300, connect_timeout=60)
+                    except (BadRequest, TelegramError) as send_error:
+                        logger.warning("sendVideo failed; retrying as document (%s)",
+                                       type(send_error).__name__)
+                        with output_path.open("rb") as output_file:
+                            await original_message.reply_document(
+                                document=InputFile(output_file, filename=filename),
+                                **caption_kwargs,
+                                reply_parameters=ReplyParameters(message_id=original_message.message_id),
+                                read_timeout=300, write_timeout=300, connect_timeout=60)
             mark_completed(input_path)
             key = _encode_key(file_id, file_unique_id, original_profile, original_include_audio)
             context.bot_data["store"].mark_encode_completed(*key)
@@ -1988,3 +2096,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
