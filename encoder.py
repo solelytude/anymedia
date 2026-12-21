@@ -79,7 +79,9 @@ async def _run_process(*command: str, timeout_seconds=300, capture_stdout=True):
         raise
     if process.returncode != 0:
         details = stderr.decode("utf-8", errors="replace").strip()
-        raise EncodingError(details[-2500:] or "FFmpeg process failed.")
+        if process.returncode == -9:
+            raise EncodingError("Process killed by host (possible memory or resource limit). " + details[-2000:])
+        raise EncodingError(details[-2500:] or f"FFmpeg process failed (exit {process.returncode}).")
     return stdout or b"", stderr or b""
 
 def _optional_int(value):
