@@ -1849,9 +1849,7 @@ async def process_video(pending, profile, status_message,
                                           if profile.profile_id in PROFILES else 0)
                         automatic_passthrough_reason = (
                             f"Passthrough ({source_kbps} kbps  > level {selected_level})")
-                        profile = EncodingProfile(
-                            -1, "Passthrough", "Video copy · Opus 20 kbps",
-                            0, 20, 0, False)
+                        profile = _resolve_profile(context.bot_data["store"], pending[0], -1)
                         include_audio = True
                 resource_monitor = ProcessTreeResourceMonitor()
                 await resource_monitor.start()
