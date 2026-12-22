@@ -1437,7 +1437,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not _is_admin(update):
                 await query.edit_message_text("Administrator only.")
                 return
-            usage = shutil.disk_usage(CACHE_DIR if CACHE_DIR.exists() else Path.cwd())
+            usage_path = DATA_DIR if DATA_DIR.exists() else (CACHE_DIR if CACHE_DIR.exists() else Path.cwd())
+            usage = shutil.disk_usage(usage_path)
             used_percent = usage.used / usage.total * 100 if usage.total else 0
             disk_caption = (f"\n\nRailway disk used: {_format_media_size(usage.used)} / "
                             f"{_format_media_size(usage.total)} ({used_percent:.1f}%)")
