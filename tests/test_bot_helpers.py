@@ -285,11 +285,11 @@ class NewMediaMenuTests(unittest.TestCase):
             self.assertTrue(all(f"{rate} kbps" in button.text
                                 for rate, button in zip(rates, keyboard.inline_keyboard[0])))
         passthrough = _level_editor_keyboard(
-            "abc", {"_passthrough": True, "_audio_codec": "opus", "audio": "20"})
+            "abc", {"_passthrough": True, "_audio_codec": "opus", "audio": "15"})
         self.assertEqual([button.text for button in passthrough.inline_keyboard[0]],
                          ["✓ OPUS", "AAC"])
         self.assertEqual([button.text for button in passthrough.inline_keyboard[1]],
-                         ["✓ 20 kbps", "40 kbps", "56 kbps"])
+                         ["✓ 15 kbps", "40 kbps", "56 kbps"])
         aac = _level_editor_keyboard(
             "abc", {"_passthrough": True, "_audio_codec": "aac", "audio": "56"})
         self.assertEqual([button.text for button in aac.inline_keyboard[1]],
@@ -303,6 +303,8 @@ class NewMediaMenuTests(unittest.TestCase):
             store.save_level_profile(12, -1, {"audio_codec": "aac", "audio": "64"})
             profile = _resolve_profile(store, 12, -1)
             self.assertEqual((profile.audio_codec, profile.audio_bitrate_kbps), ("aac", 64))
+            default_passthrough = _resolve_profile(None, 12, -1)
+            self.assertEqual((default_passthrough.audio_codec, default_passthrough.audio_bitrate_kbps), ("opus", 15))
             store.close()
 
     def test_media_report(self):
