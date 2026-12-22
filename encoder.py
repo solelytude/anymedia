@@ -258,7 +258,7 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
 
 
 async def passthrough_video(input_path, output_path, ffmpeg_path="ffmpeg",
-                            ffprobe_path="ffprobe", audio_bitrate_kbps=20,
+                            ffprobe_path="ffprobe", audio_bitrate_kbps=15,
                             audio_codec="opus"):
     """Copy the original video stream unchanged and transcode audio to the selected codec."""
     if audio_codec not in {"opus", "aac"}:
