@@ -1679,7 +1679,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         display_name = "Passthrough"
     else:
         try:
-            profile_id = int(parts[2]) if action == "enc" else store.get_default_profile(chat_id)
+            profile_id = int(parts[2]) if action == "enc" else DEFAULT_PROFILE_ID
         except (ValueError, IndexError):
             return
         display_name = f"Compression Level: {6 - profile_id}"
