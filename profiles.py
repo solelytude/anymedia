@@ -14,6 +14,7 @@ class EncodingProfile:
     video_codec: str = "x264"
     video_bitrate_kbps: int | None = None
     preset: str = "medium"
+    audio_codec: str = "opus"
 
 
 # The internal profile IDs are retained for saved defaults and backwards compatibility.
