@@ -4,7 +4,7 @@ import json
 import logging
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +31,7 @@ class VideoInfo:
     video_bitrate_bps: Optional[int] = None
     audio_codec: Optional[str] = None
     audio_bitrate_bps: Optional[int] = None
+    pixel_format: str = "unknown"
 
 @dataclass(frozen=True)
 class BitratePlan:
@@ -109,7 +110,7 @@ def _optional_int(value):
 async def probe_video(input_path, ffprobe_path="ffprobe"):
     stdout, _ = await _run_process(
         ffprobe_path, "-v", "error", "-show_entries",
-        "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,bit_rate",
+        "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,bit_rate,pix_fmt",
         "-of", "json", input_path, timeout_seconds=60)
     try:
         data = json.loads(stdout.decode("utf-8"))
@@ -134,7 +135,7 @@ async def probe_video(input_path, ffprobe_path="ffprobe"):
         raise EncodingError("Could not read valid video metadata.") from exc
     if duration <= 0 or width <= 0 or height <= 0:
         raise EncodingError("The video duration or dimensions are invalid.")
-    return VideoInfo(duration, width, height, bool(audios), size, video_codec, video_rate, audio_codec, audio_rate)
+    return VideoInfo(duration, width, height, bool(audios), size, video_codec, video_rate, audio_codec, audio_rate, video.get("pix_fmt") or "unknown")
 
 async def analyze_motion(input_path, ffmpeg_path="ffmpeg",
                          duration_seconds=MAX_MOTION_ANALYSIS_SECONDS):
@@ -168,13 +169,17 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
                          use_two_pass=False, max_dimension=640,
                          audio_bitrate_kbps=DEFAULT_AUDIO_BITRATE_KBPS,
                          include_audio=True, video_codec="x264",
-                         video_bitrate_kbps=None, preset="medium", progress_callback=None):
+                         video_bitrate_kbps=None, preset="medium", progress_callback=None,
+                         audio_codec="opus", auto_video_factor=1.0, cut_start=None, cut_end=None):
     info = await probe_video(input_path, ffprobe_path)
+    if cut_start is not None and cut_end is not None:
+        info = replace(info, duration_seconds=cut_end - cut_start)
     score = await analyze_motion(input_path, ffmpeg_path, info.duration_seconds)
     encode_audio = bool(info.has_audio and include_audio)
     if video_bitrate_kbps is None:
         plan = calculate_bitrate_plan(info.duration_seconds, encode_audio, score,
                                       target_kib_per_30_seconds, audio_bitrate_kbps)
+        plan = replace(plan, video_bitrate_bps=max(MIN_VIDEO_BITRATE_BPS, int(plan.video_bitrate_bps * auto_video_factor)))
     else:
         plan = BitratePlan(0, int(video_bitrate_kbps) * 1000, score, 1.0)
 
@@ -192,11 +197,16 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
     scale = (f"scale=w='min({max_dimension},iw)':h='min({max_dimension},ih)':"
              "force_original_aspect_ratio=decrease:force_divisible_by=2")
     common = [ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error", "-nostdin",
-              "-i", input_path, "-map", "0:v:0", "-vf", scale, "-c:v", codec_name,
+              *(["-ss", str(cut_start)] if cut_start is not None else []),
+              "-i", input_path, *(["-t", str(cut_end - cut_start)] if cut_start is not None and cut_end is not None else []),
+              "-map", "0:v:0", "-vf", scale, "-c:v", codec_name,
               "-preset", preset, "-b:v", f"{video_kbps}k", "-pix_fmt", "yuv420p",
               "-threads", "0"]
-    audio = (["-map", "0:a:0?", "-c:a", "libopus", "-b:a", f"{audio_bitrate_kbps}k",
-              "-vbr", "off", "-application", "audio", "-tag:a", "Opus"]
+    if audio_codec not in {"opus", "aac"}:
+        raise EncodingError("Unsupported audio codec")
+    audio = (["-map", "0:a:0?", "-c:a", "libopus" if audio_codec == "opus" else "aac",
+              "-b:a", f"{audio_bitrate_kbps}k"] +
+             (["-vbr", "off", "-application", "audio", "-tag:a", "Opus"] if audio_codec == "opus" else [])
              if encode_audio else ["-an"])
     output_options = ["-map_metadata", "0", "-sn", "-dn", "-movflags", "+faststart",
                       "-metadata", "encoding_tool=AnyVid", "-f", "mp4", output_path]
@@ -259,7 +269,7 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
 
 async def passthrough_video(input_path, output_path, ffmpeg_path="ffmpeg",
                             ffprobe_path="ffprobe", audio_bitrate_kbps=15,
-                            audio_codec="opus"):
+                            audio_codec="opus", cut_start=None, cut_end=None):
     """Copy the original video stream unchanged and transcode audio to the selected codec."""
     if audio_codec not in {"opus", "aac"}:
         raise EncodingError(f"Unsupported passthrough audio codec: {audio_codec}")
@@ -268,9 +278,13 @@ async def passthrough_video(input_path, output_path, ffmpeg_path="ffmpeg",
     output.parent.mkdir(parents=True, exist_ok=True)
     audio_options = (["-c:a", "libopus", "-vbr", "off", "-application", "audio", "-tag:a", "Opus"]
                      if audio_codec == "opus" else ["-c:a", "aac"])
+    video_options = (["-c:v", "copy"] if source.pixel_format in {"yuv420p", "yuvj420p", "nv12"} else
+                     ["-c:v", "libx265", "-preset", "medium", "-pix_fmt", "yuv420p"])
     command = [
         ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-i", input_path, "-map", "0:v:0", "-c:v", "copy",
+        *(["-ss", str(cut_start)] if cut_start is not None else []),
+        "-i", input_path, *(["-t", str(cut_end - cut_start)] if cut_start is not None and cut_end is not None else []),
+        "-map", "0:v:0", *video_options,
         "-map", "0:a:0?", *audio_options, "-b:a", f"{int(audio_bitrate_kbps)}k",
         "-map_metadata", "0", "-sn", "-dn", "-movflags", "+faststart",
         "-metadata", "encoding_tool=AnyMedia", "-f", "mp4", output_path,
@@ -281,7 +295,7 @@ async def passthrough_video(input_path, output_path, ffmpeg_path="ffmpeg",
     if output.stat().st_size > MAX_OUTPUT_BYTES:
         raise EncodingError("The passthrough output exceeds the 48 MB limit for Telegram delivery.")
     result = await probe_video(output_path, ffprobe_path)
-    if (result.width, result.height, result.video_codec) != (source.width, source.height, source.video_codec):
+    if (result.width, result.height) != (source.width, source.height) or (video_options[1] == "copy" and result.video_codec != source.video_codec):
         raise EncodingError("Passthrough validation failed: the video stream was changed.")
     if source.has_audio and (not result.has_audio or result.audio_codec != audio_codec):
         raise EncodingError(f"Passthrough validation failed: audio was not converted to {audio_codec}.")
