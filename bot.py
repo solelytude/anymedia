@@ -179,12 +179,12 @@ def _resolve_profile(store, chat_id, profile_id):
         saved = store.get_level_profile(chat_id, -1) if store else None
         codec = str((saved or {}).get("audio_codec", "opus")).lower()
         try:
-            rate = int((saved or {}).get("audio", 20))
+            rate = int((saved or {}).get("audio", 15))
         except (TypeError, ValueError):
             rate = 20
-        allowed = {"opus": {20, 40, 56}, "aac": {56, 64}}
+        allowed = {"opus": {15, 40, 56}, "aac": {56, 64}}
         if codec not in allowed or rate not in allowed[codec]:
-            codec, rate = "opus", 20
+            codec, rate = "opus", 15
         return EncodingProfile(-1, "Passthrough", f"Video copy · {codec.upper()} {rate} kbps",
                                0, rate, 0, False, audio_codec=codec)
     if profile_id == CUSTOM_PROFILE_ID:
@@ -584,7 +584,7 @@ def _base_level_config(profile_id):
 def _level_editor_keyboard(token, config):
     if config.get("_passthrough"):
         codec = config.get("_audio_codec", "opus")
-        rates = (20, 40, 56) if codec == "opus" else (56, 64)
+        rates = (15, 40, 56) if codec == "opus" else (56, 64)
         rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
                  callback_data=f"le:{token}:codec:{value}") for value in ("opus", "aac")]]
         rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{rate} kbps",
@@ -1512,8 +1512,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if profile_id == -1:
             saved = store.get_level_profile(chat_id, -1) or {}
             codec = str(saved.get("audio_codec", "opus")).lower()
-            rate = str(saved.get("audio", "20"))
-            if codec not in {"opus", "aac"} or rate not in ({"20", "40", "56"} if codec == "opus" else {"56", "64"}):
+            rate = str(saved.get("audio", "15"))
+            if codec not in {"opus", "aac"} or rate not in ({"15", "40", "56"} if codec == "opus" else {"56", "64"}):
                 codec, rate = "opus", "20"
             config = {"_passthrough": True, "_audio_codec": codec, "audio": rate}
         elif profile_id in {-4, -5}:
@@ -1545,9 +1545,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     config["_audio_codec"] = value
                     allowed = {"20", "40", "56"} if value == "opus" else {"56", "64"}
                     if config["audio"] not in allowed:
-                        config["audio"] = "20" if value == "opus" else "56"
+                        config["audio"] = "15" if value == "opus" else "56"
                 elif key == "audio":
-                    allowed = {"20", "40", "56"} if config["_audio_codec"] == "opus" else {"56", "64"}
+                    allowed = {"15", "40", "56"} if config["_audio_codec"] == "opus" else {"56", "64"}
                     if value not in allowed:
                         return
                     config["audio"] = value
