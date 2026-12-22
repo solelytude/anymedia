@@ -22,7 +22,7 @@ class ForwardCommentLevelTests(unittest.TestCase):
         self.assertEqual(_profile_display_name(0), "Custom")
         self.assertEqual(_profile_display_name(-1), "Passthrough")
         self.assertEqual(_resolve_profile(None, 1, -1).name, "Passthrough")
-        buttons = video_keyboard("abc").inline_keyboard[1]
+        buttons = video_keyboard("abc").inline_keyboard[2]
         self.assertEqual([button.text for button in buttons],
                          ["Passthrough", "Opus", "AAC", "MediaInfo"])
         self.assertEqual(video_keyboard("abc").inline_keyboard[3][1].text, "❌ Cancel")
