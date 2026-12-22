@@ -165,6 +165,18 @@ class ProfileEncodingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(plan.used_two_pass)
             self.assertGreater(output_info.size_bytes, 0)
 
+    async def test_passthrough_supports_aac_audio(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            source = await self.create_test_video(folder)
+            output = folder / "passthrough-aac.mp4"
+            source_info, output_info, plan = await passthrough_video(
+                str(source), str(output), audio_bitrate_kbps=56, audio_codec="aac")
+            self.assertEqual(output_info.video_codec, source_info.video_codec)
+            self.assertEqual(output_info.audio_codec, "aac")
+            self.assertTrue(output_info.has_audio)
+            self.assertFalse(plan.used_two_pass)
+
     async def test_silent_mode_removes_audio_stream(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
