@@ -75,6 +75,10 @@ class SettingsStore:
             self._connection.execute("ALTER TABLE video_jobs ADD COLUMN file_unique_id TEXT")
         if "caption" not in video_job_columns:
             self._connection.execute("ALTER TABLE video_jobs ADD COLUMN caption TEXT")
+        if "cut_start" not in video_job_columns:
+            self._connection.execute("ALTER TABLE video_jobs ADD COLUMN cut_start REAL")
+        if "cut_end" not in video_job_columns:
+            self._connection.execute("ALTER TABLE video_jobs ADD COLUMN cut_end REAL")
         if "caption_entities" not in video_job_columns:
             self._connection.execute("ALTER TABLE video_jobs ADD COLUMN caption_entities TEXT")
 
@@ -281,7 +285,7 @@ class SettingsStore:
     def update_video_job(self, token, **fields):
         allowed = {
             "status_message_id", "state", "selected_profile_id", "include_audio",
-            "display_name", "menu_deadline",
+            "display_name", "menu_deadline", "cut_start", "cut_end",
         }
         updates = [(key, int(value) if key == "include_audio" else value)
                    for key, value in fields.items() if key in allowed]
