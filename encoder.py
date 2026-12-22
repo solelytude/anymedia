@@ -203,7 +203,7 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
               "-i", input_path, *(["-t", str(cut_end - cut_start)] if cut_start is not None and cut_end is not None else []),
               "-map", "0:v:0", "-vf", scale, "-c:v", codec_name,
               "-preset", preset, "-b:v", f"{video_kbps}k", "-pix_fmt", "yuv420p",
-              "-threads", "0"]
+              "-fps_mode", "passthrough", "-threads", "0"]
     if audio_codec not in {"opus", "aac"}:
         raise EncodingError("Unsupported audio codec")
     audio = (["-map", "0:a:0?", "-c:a", "libopus" if audio_codec == "opus" else "aac",
