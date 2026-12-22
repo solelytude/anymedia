@@ -25,7 +25,7 @@ class EncodingProfile:
 PROFILE_1 = EncodingProfile(1, "240p", "240p", 426, 15, 560, False, video_codec="x265", auto_video_factor=0.93)
 PROFILE_2 = EncodingProfile(2, "360p LQ", "360p LQ", 640, 15, 800, False, video_codec="x265", auto_video_factor=0.80)
 PROFILE_3 = EncodingProfile(3, "360p MQ", "360p MQ", 640, 48, 863, False, video_codec="x265", auto_video_factor=0.80)
-PROFILE_4 = EncodingProfile(4, "360p HQ", "360p HQ", 640, 58, 1230, False, video_codec="x264", audio_codec="aac", auto_video_factor=0.90)
+PROFILE_4 = EncodingProfile(4, "360p HQ", "360p HQ", 640, 58, 1230, False, video_codec="x265", audio_codec="aac", auto_video_factor=0.90)
 PROFILE_5 = EncodingProfile(5, "480p", "480p", 854, 58, 1790, False, video_codec="x265", audio_codec="aac", auto_video_factor=0.65)
 
 PROFILES = {p.profile_id: p for p in (PROFILE_1, PROFILE_2, PROFILE_3, PROFILE_4, PROFILE_5)}
