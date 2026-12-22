@@ -614,7 +614,7 @@ def _level_editor_keyboard(token, config):
 
 async def _show_levels_editor(query, context):
     context.user_data.pop("levels_editor", None)
-    rows = [[InlineKeyboardButton(f"Level {6 - pid}", callback_data=f"lelevel:{pid}")]
+    rows = [[InlineKeyboardButton(PROFILES[pid].name, callback_data=f"lelevel:{pid}")]
             for pid in sorted(PROFILES, reverse=True)]
     rows.append([InlineKeyboardButton("Passthrough", callback_data="lelevel:-1")])
     rows.append([InlineKeyboardButton("Opus", callback_data="lelevel:-4"),
@@ -1574,7 +1574,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "message_id": query.message.message_id,
         }
         await query.edit_message_text(
-            f"Levels Editor  |  { {-1: 'Passthrough', -4: 'Opus', -5: 'AAC'}.get(profile_id, f'Level {6 - profile_id}') }",
+            f"Levels Editor  |  { {-1: 'Passthrough', -4: 'Opus', -5: 'AAC'}.get(profile_id, PROFILES[profile_id].name if profile_id in PROFILES else 'Custom') }",
             reply_markup=_level_editor_keyboard(token, config))
         return
     if action in {"le", "les"}:
