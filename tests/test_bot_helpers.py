@@ -3,7 +3,7 @@ import unittest
 from bot import (CUSTOM_LEVEL_ROWS, LEVEL_EDITOR_ROWS, _caption, _caption_types_keyboard,
                  _custom_editor_keyboard, _custom_row_text, _level_editor_keyboard,
                  _options_keyboard, _help_keyboard, _remove_users_keyboard,
-                 _profile_display_name, _resolve_profile, _status_text, profile_keyboard,
+                 _profile_display_name, _resolve_profile, _status_text,
                  _encoding_levels_text, _approx_video_bitrate_kbps,
                  parse_level_comment, video_keyboard)
 from encoder import VideoInfo
@@ -26,10 +26,6 @@ class ForwardCommentLevelTests(unittest.TestCase):
         self.assertEqual([button.text for button in buttons],
                          ["Passthrough", "Opus", "AAC", "MediaInfo"])
         self.assertEqual(video_keyboard("abc").inline_keyboard[2][0].text, "❌ Cancel")
-        self.assertEqual(
-            [button.text for button in profile_keyboard().inline_keyboard[1]],
-            ["Passthrough", "Opus", "AAC", "MediaInfo"],
-        )
 
     def test_custom_editor_is_one_button_only_menu_with_save_row(self):
         from bot import CUSTOM_LEVEL_DEFAULTS
@@ -288,9 +284,26 @@ class NewMediaMenuTests(unittest.TestCase):
             self.assertEqual(len(keyboard.inline_keyboard[0]), 4)
             self.assertTrue(all(f"{rate} kbps" in button.text
                                 for rate, button in zip(rates, keyboard.inline_keyboard[0])))
+        passthrough = _level_editor_keyboard(
+            "abc", {"_passthrough": True, "_audio_codec": "opus", "audio": "20"})
+        self.assertEqual([button.text for button in passthrough.inline_keyboard[0]],
+                         ["✓ OPUS", "AAC"])
+        self.assertEqual([button.text for button in passthrough.inline_keyboard[1]],
+                         ["✓ 20 kbps", "40 kbps", "56 kbps"])
+        aac = _level_editor_keyboard(
+            "abc", {"_passthrough": True, "_audio_codec": "aac", "audio": "56"})
+        self.assertEqual([button.text for button in aac.inline_keyboard[1]],
+                         ["✓ 56 kbps", "64 kbps"])
         labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
         self.assertEqual(labels[labels.index("Help") + 1:labels.index("Captions Types")], ["Clean Storage"])
-        self.assertEqual(profile_keyboard().inline_keyboard[0][0].text, "0 (Custom)")
+        self.assertNotIn("Default Compression", labels)
+        from bot import _resolve_profile
+        with tempfile.TemporaryDirectory() as folder:
+            store = SettingsStore(f"{folder}/settings.sqlite3")
+            store.save_level_profile(12, -1, {"audio_codec": "aac", "audio": "64"})
+            profile = _resolve_profile(store, 12, -1)
+            self.assertEqual((profile.audio_codec, profile.audio_bitrate_kbps), ("aac", 64))
+            store.close()
 
     def test_media_report(self):
         from bot import _media_info_text
@@ -299,5 +312,16 @@ class NewMediaMenuTests(unittest.TestCase):
             report = _media_info_text({"format": {"duration": "12"}, "streams": [
                 {"index": 0, "codec_type": "video", "width": 1920, "avg_frame_rate": "30/1",
                  "tags": {"NUMBER_OF_BYTES": "123"}}]}, Path(f.name))
-        for value in ("duration: 12", "width: 1920", "avg_frame_rate: 30/1", "stream_size: 123"):
+        for value in ("Duration: 00:00:12", "Width: 1920", "Frame rate: 30.00 FPS", "Stream size: 123 bytes"):
             self.assertIn(value, report)
+        for hidden in ("disposition:", "start_time:", "time_base:", "nb_frames:", "r_frame_rate:"):
+            self.assertNotIn(hidden, report)
+
+
+class MediaInfoFormattingTests(unittest.TestCase):
+    def test_standard_units_and_duration(self):
+        from bot import _format_media_bitrate, _format_media_duration, _format_media_size
+        self.assertEqual(_format_media_duration("3661.9"), "01:01:01")
+        self.assertEqual(_format_media_bitrate("256000"), "256 kbps")
+        self.assertEqual(_format_media_bitrate("1500000"), "1.50 Mbps")
+        self.assertEqual(_format_media_size(1536), "1.50 KB")
