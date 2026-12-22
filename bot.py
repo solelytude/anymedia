@@ -208,7 +208,7 @@ def _resolve_profile(store, chat_id, profile_id):
         except (KeyError, TypeError, ValueError):
             return None
         return EncodingProfile(
-            CUSTOM_PROFILE_ID, "0 (Custum)",
+            CUSTOM_PROFILE_ID, "Custom",
             f"{codec} · {bitrate} kbps · {resolution}p · {preset}",
             CUSTOM_DIMENSIONS[resolution], audio, 0, use_two_pass,
             video_codec=codec, video_bitrate_kbps=bitrate, preset=preset)
