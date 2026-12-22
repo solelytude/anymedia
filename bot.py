@@ -26,7 +26,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
 
 from encoder import (EncodingError, encode_profile, passthrough_video, probe_video,
                      extract_audio, media_information, media_stream_sizes)
-from file_cache import (ACTIVE_PATHS, CACHE_DIR, CACHE_TTL_SECONDS, _cache_path,
+from file_cache import (ACTIVE_PATHS, CACHE_DIR, CACHE_TTL_SECONDS, _cache_path, managed_storage_usage, storage_budget_bytes,
                         cleanup_expired_cache, disk_wait_seconds, get_cached_telegram_file, mark_completed, clean_storage)
 from profiles import CUSTOM_PROFILE_ID, DEFAULT_PROFILE_ID, EncodingProfile, PROFILES
 from storage import SettingsStore
@@ -146,8 +146,8 @@ def _profile_display_name(profile_id):
     if profile_id in {-4, -5, -6}:
         return {-4: "Opus", -5: "AAC", -6: "MediaInfo"}[profile_id]
     if profile_id == CUSTOM_PROFILE_ID:
-        return "Compression Level: 0 (Custum)"
-    return f"Compression Level: {6 - profile_id}"
+        return "Custom"
+    return PROFILES[profile_id].name if profile_id in PROFILES else "Unknown"
 
 
 def _default_profile_choice(store, chat_id, profile_id=None):
@@ -181,7 +181,7 @@ def _resolve_profile(store, chat_id, profile_id):
         try:
             rate = int((saved or {}).get("audio", 15))
         except (TypeError, ValueError):
-            rate = 20
+            rate = 15
         allowed = {"opus": {15, 40, 56}, "aac": {56, 64}}
         if codec not in allowed or rate not in allowed[codec]:
             codec, rate = "opus", 15
@@ -221,7 +221,7 @@ def _resolve_profile(store, chat_id, profile_id):
     try:
         codec = str(saved.get("codec", profile.video_codec))
         max_size = profile.target_kib_per_30_seconds
-        resolution = str(saved.get("resolution", "360"))
+        resolution = str(saved.get("resolution", {426:"240", 640:"360", 854:"480", 960:"540", 1280:"720"}.get(profile.max_dimension, "360")))
         audio = int(saved.get("audio", profile.audio_bitrate_kbps))
         preset = str(saved.get("preset", profile.preset))
         two_pass = str(saved.get("passes", "2" if profile.use_two_pass else "1")) == "2"
@@ -229,7 +229,7 @@ def _resolve_profile(store, chat_id, profile_id):
         video_bitrate = None if bitrate_value == "auto" else int(bitrate_value)
         dimensions = {"240": 426, "360": 640, "480": 854, "540": 960, "720": 1280}
         if (codec not in {"x264", "x265"} or max_size < 100 or max_size > 10000
-                or resolution not in dimensions or audio not in {20, 40}
+                or resolution not in dimensions or audio not in {15, 20, 40, 48, 56, 58, 64}
                 or preset not in {"fast", "medium", "slow", "slower", "placebo"}
                 or (video_bitrate is not None and video_bitrate not in {135, 180, 243, 315, 400, 500})):
             return profile
@@ -281,14 +281,15 @@ def _custom_profile_summary(config):
 
 
 def video_keyboard(token):
-    levels = [InlineKeyboardButton("0 (Custom)", callback_data=f"enc:{token}:0")]
-    levels += [InlineKeyboardButton(str(6 - pid), callback_data=f"enc:{token}:{pid}")
+    levels = [InlineKeyboardButton("Custom", callback_data=f"enc:{token}:0")]
+    levels += [InlineKeyboardButton(PROFILES[pid].name, callback_data=f"enc:{token}:{pid}")
                for pid in sorted(PROFILES, reverse=True)]
     return InlineKeyboardMarkup([
-        levels,
+        levels[:3], levels[3:],
         [InlineKeyboardButton(label, callback_data=f"enc:{token}:{pid}")
          for pid, label in [(-1, "Passthrough"), (-4, "Opus"), (-5, "AAC"), (-6, "MediaInfo")]],
-        [InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
+        [InlineKeyboardButton("Duration", callback_data=f"duration:{token}"),
+         InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
     ])
 
 
@@ -516,7 +517,7 @@ def _approx_video_bitrate_kbps(profile):
     video_bitrate_kbps = (
         total_bitrate_bps - profile.audio_bitrate_kbps * 1000
     ) / 1000
-    return max(45, int(round(video_bitrate_kbps / 10.0) * 10))
+    return max(45, int(round(video_bitrate_kbps * profile.auto_video_factor / 10.0) * 10))
 
 
 def _encoding_levels_text(store=None, chat_id=None):
@@ -526,11 +527,11 @@ def _encoding_levels_text(store=None, chat_id=None):
     for profile_id in sorted(PROFILES):
         profile = _resolve_profile(store, chat_id, profile_id)
         sections.append(
-            f"<b>Level {6 - profile_id}</b>\n"
+            f"<b>{profile.name}</b>\n"
             f"Encoder: {profile.video_codec}\n"
             f"Resolution: {resolution_names.get(profile.max_dimension, 'Unknown')}\n"
             f"Video bitrate: ~{_approx_video_bitrate_kbps(profile)} kbps\n"
-            f"Audio: Opus {profile.audio_bitrate_kbps} kbps\n"
+            f"Audio: {profile.audio_codec.upper()} {profile.audio_bitrate_kbps} kbps\n"
             f"Preset: {profile.preset.title()}  |  "
             f"{'2-Pass' if profile.use_two_pass else '1-Pass'}")
     custom = _resolve_profile(store, chat_id, CUSTOM_PROFILE_ID)
@@ -549,7 +550,7 @@ def _encoding_levels_text(store=None, chat_id=None):
         sections.append(f"<b>{name}</b>\nAudio extraction · {rate} kbps")
     sections.append("<b>MediaInfo</b>\nReports container and stream metadata.")
     sections.append(
-        "<b>Passthrough</b>\nCopies the original video stream and converts audio to Opus 20 kbps.")
+        "<b>Passthrough</b>\nCopies 8-bit video (converts higher bit-depth to 8-bit) and uses the configured audio codec and bitrate.")
     return "\n\n".join(sections)
 
 
@@ -566,7 +567,7 @@ LEVEL_EDITOR_ROWS = {
                 ("243", "243 kbps"), ("315", "315 kbps"), ("400", "400 kbps")],
     "resolution": [("240", "240p"), ("360", "360p"), ("480", "480p"),
                    ("540", "540p"), ("720", "720p")],
-    "audio": [("20", "Opus 20"), ("40", "Opus 40")],
+    "audio": [(str(v), str(v) + " kbps") for v in (15, 20, 40, 48, 56, 58, 64)],
     "preset": [(v, v.title()) for v in ("fast", "medium", "slow", "slower", "placebo")],
     "passes": [("1", "1-Pass"), ("2", "2-Pass")],
 }
@@ -790,8 +791,44 @@ async def _show_user_list(query, store):
         )
     await query.edit_message_text(body, reply_markup=_users_panel_keyboard())
 
+def _parse_cut_range(value):
+    import re
+    match = re.fullmatch(r"\s*(\d{2,}):([0-5]\d):([0-5]\d)\s*-\s*(\d{2,}):([0-5]\d):([0-5]\d)\s*", value)
+    if not match:
+        raise ValueError("Invalid time range")
+    h1, m1, s1, h2, m2, s2 = map(int, match.groups())
+    a, b = h1 * 3600 + m1 * 60 + s1, h2 * 3600 + m2 * 60 + s2
+    if a == b:
+        raise ValueError("Empty time range")
+    return min(a, b), max(a, b)
+
+
 async def handle_admin_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raw_value = (update.effective_message.text or "").strip()
+    chat_id = update.effective_chat.id
+    cut = context.user_data.get("cut_requests", {}).get(chat_id)
+    if cut and _is_authorized(update):
+        token, pid = cut
+        job = pending_videos.get(token)
+        store = context.application.bot_data["store"]
+        row = store.get_video_job(token) if job else None
+        if not job or job.user_id != update.effective_user.id or not row or row["state"] != "waiting_selection":
+            context.user_data["cut_requests"].pop(chat_id, None)
+            await update.effective_message.reply_text("This request has expired.")
+            return
+        try:
+            start, end = _parse_cut_range(raw_value)
+        except ValueError:
+            await update.effective_message.reply_text("Invalid range. Use HH:MM:SS - HH:MM:SS, with different times.")
+            return
+        name = _profile_display_name(pid)
+        store.update_video_job(token, state="queued", selected_profile_id=pid,
+                               include_audio=True, display_name=name, cut_start=start, cut_end=end)
+        context.user_data["cut_requests"].pop(chat_id, None)
+        if not job.selection.done():
+            job.selection.set_result((pid, True, name))
+        await update.effective_message.reply_text("Cutted range queued.")
+        return
     action = context.user_data.get("user_admin_action")
     if action and _is_admin(update):
         pass
@@ -1169,11 +1206,11 @@ async def _wait_for_disk(status_message, file_id, unique_id, file_size, token):
     while True:
         cleanup_expired_cache()
         required = 56 * 1024 * 1024 + (0 if cached.exists() else int(file_size or 0))
-        delay = disk_wait_seconds(required)
+        delay = disk_wait_seconds(required, protected=(cached,))
         if delay == 0:
             return
         if delay is None:
-            raise OSError(errno.ENOSPC, "Insufficient disk space")
+            raise OSError(errno.ENOSPC, "Insufficient disk space after evicting inactive cache")
         if status_message:
             try:
                 await status_message.edit_text(
@@ -1235,6 +1272,8 @@ async def video_queue_worker(application):
                 include_audio = bool(row["include_audio"])
                 display_name = row["display_name"] or _profile_display_name(profile_id)
             profile = _resolve_profile(store, job.chat_id, profile_id)
+            if profile is not None and row.get("cut_start") is not None and row.get("cut_end") is not None:
+                profile = replace(profile, cut_start=row["cut_start"], cut_end=row["cut_end"])
             if profile is not None and display_name == "Gif LQ":
                 profile = replace(profile, use_two_pass=False)
             if profile is None:
@@ -1438,10 +1477,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await query.edit_message_text("Administrator only.")
                 return
             usage_path = DATA_DIR if DATA_DIR.exists() else (CACHE_DIR if CACHE_DIR.exists() else Path.cwd())
-            usage = shutil.disk_usage(usage_path)
-            used_percent = usage.used / usage.total * 100 if usage.total else 0
-            disk_caption = (f"\n\nRailway disk used: {_format_media_size(usage.used)} / "
-                            f"{_format_media_size(usage.total)} ({used_percent:.1f}%)")
+            used, budget = managed_storage_usage(), storage_budget_bytes()
+            used_percent = used / budget * 100 if budget else 0
+            disk_caption = (f"\n\nManaged cache: {_format_media_size(used)} / "
+                            f"{_format_media_size(budget)} ({used_percent:.1f}%)"
+                            "\nBudget is an application limit, not Railway's reported quota.")
             await query.edit_message_text("Do you want to empty the storage?" + disk_caption,
                 reply_markup=InlineKeyboardMarkup([[
                     InlineKeyboardButton("Yes", callback_data="clean:yes"),
@@ -1515,7 +1555,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             codec = str(saved.get("audio_codec", "opus")).lower()
             rate = str(saved.get("audio", "15"))
             if codec not in {"opus", "aac"} or rate not in ({"15", "40", "56"} if codec == "opus" else {"56", "64"}):
-                codec, rate = "opus", "20"
+                codec, rate = "opus", "15"
             config = {"_passthrough": True, "_audio_codec": codec, "audio": rate}
         elif profile_id in {-4, -5}:
             config = {"_audio_codec": "Opus" if profile_id == -4 else "AAC",
@@ -1544,7 +1584,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 config = session["config"]
                 if key == "codec" and value in {"opus", "aac"}:
                     config["_audio_codec"] = value
-                    allowed = {"20", "40", "56"} if value == "opus" else {"56", "64"}
+                    allowed = {"15", "40", "56"} if value == "opus" else {"56", "64"}
                     if config["audio"] not in allowed:
                         config["audio"] = "15" if value == "opus" else "56"
                 elif key == "audio":
@@ -1662,6 +1702,29 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_reply_markup(reply_markup=None)
         except TelegramError:
             pass
+        return
+    if action in {"duration", "cut"}:
+        token = parts[1]
+        job = pending_videos.get(token)
+        row = store.get_video_job(token) if job else None
+        if not job or job.chat_id != chat_id or job.user_id != update.effective_user.id or not row or row["state"] != "waiting_selection":
+            await query.edit_message_text("This request has expired.")
+            return
+        if action == "duration":
+            levels = [InlineKeyboardButton("Custom", callback_data=f"cut:{token}:0")]
+            levels += [InlineKeyboardButton(PROFILES[pid].name, callback_data=f"cut:{token}:{pid}") for pid in sorted(PROFILES, reverse=True)]
+            await query.edit_message_text("Duration: choose a level", reply_markup=InlineKeyboardMarkup([
+                levels[:3], levels[3:], [InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")]]))
+        else:
+            try:
+                pid = int(parts[2])
+            except (ValueError, IndexError):
+                return
+            if pid not in PROFILES and pid != CUSTOM_PROFILE_ID:
+                return
+            context.user_data.setdefault("cut_requests", {})[chat_id] = (token, pid)
+            await query.edit_message_text("Send the time range as text: HH:MM:SS - HH:MM:SS\nExample: 00:20:11 - 00:18:00",
+                reply_markup=_cancel_keyboard(token))
         return
     if action not in {"enc", "use", "passthrough"}:
         return
@@ -1887,7 +1950,7 @@ async def process_video(pending, profile, status_message,
                             str(input_path), str(output_path),
                             ffmpeg_path=FFMPEG_PATH, ffprobe_path=FFPROBE_PATH,
                             audio_bitrate_kbps=profile.audio_bitrate_kbps,
-                            audio_codec=profile.audio_codec)
+                            audio_codec=profile.audio_codec, cut_start=profile.cut_start, cut_end=profile.cut_end)
                     else:
                         source_info, output_info, bitrate_plan = await encode_profile(
                             str(input_path), str(output_path),
@@ -1899,7 +1962,9 @@ async def process_video(pending, profile, status_message,
                             include_audio=include_audio,
                             video_codec=profile.video_codec,
                             video_bitrate_kbps=profile.video_bitrate_kbps,
-                            preset=profile.preset, progress_callback=report_progress)
+                            preset=profile.preset, progress_callback=report_progress,
+                            audio_codec=profile.audio_codec, auto_video_factor=profile.auto_video_factor,
+                            cut_start=profile.cut_start, cut_end=profile.cut_end)
                 finally:
                     resource_usage = await resource_monitor.stop()
                 stage = "upload"
@@ -1931,6 +1996,9 @@ async def process_video(pending, profile, status_message,
                         original_entities = getattr(original_message, "caption_entities", None)
                         if original_entities:
                             caption_kwargs["caption_entities"] = original_entities
+                if profile.cut_start is not None:
+                    caption_kwargs["caption"] = ("Cutted\n" + caption_kwargs.get("caption", "")).strip()
+                    caption_kwargs.pop("caption_entities", None)
                 filename = _output_filename(file_name)
                 if profile.profile_id in {-4, -5}:
                     filename = Path(filename).stem + (".opus" if profile.profile_id == -4 else ".aac")
