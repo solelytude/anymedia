@@ -173,6 +173,8 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
                          audio_codec="opus", auto_video_factor=1.0, cut_start=None, cut_end=None):
     info = await probe_video(input_path, ffprobe_path)
     if cut_start is not None and cut_end is not None:
+        if not (0 <= cut_start < cut_end <= info.duration_seconds + 0.05):
+            raise EncodingError("Selected time range is outside the source video duration.")
         info = replace(info, duration_seconds=cut_end - cut_start)
     score = await analyze_motion(input_path, ffmpeg_path, info.duration_seconds)
     encode_audio = bool(info.has_audio and include_audio)
