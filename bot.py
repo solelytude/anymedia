@@ -378,6 +378,13 @@ def _mb(size):
     return f"{size / (1024 * 1024):.1f} MB"
 
 
+def _document_file(file, filename):
+    # Prevent Telegram from interpreting an Opus upload as a voice note.
+    document = InputFile(file, filename=filename)
+    document.mimetype = "application/octet-stream"
+    return document
+
+
 def _output_filename(original_name):
     raw_name = str(original_name or "video").replace("\\", "/")
     safe_name = Path(raw_name).name
@@ -1907,7 +1914,7 @@ async def process_video(pending, profile, status_message,
                                        else _approx_video_bitrate_kbps(profile))
                     source_rate = probe.video_bitrate_bps
                     source_kbps = round(source_rate / 1000) if source_rate else None
-                    if source_rate is not None and source_rate < threshold_kbps * 1000:
+                    if profile.cut_start is None and source_rate is not None and source_rate < threshold_kbps * 1000:
                         selected_level = (6 - profile.profile_id
                                           if profile.profile_id in PROFILES else 0)
                         automatic_passthrough_reason = (
@@ -2005,7 +2012,7 @@ async def process_video(pending, profile, status_message,
                     if profile.profile_id == -4:
                         with output_path.open("rb") as output_file:
                             await original_message.reply_document(
-                                document=InputFile(output_file, filename=filename), **caption_kwargs,
+                                document=_document_file(output_file, filename), disable_content_type_detection=True, **caption_kwargs,
                                 reply_parameters=ReplyParameters(message_id=original_message.message_id),
                                 read_timeout=300, write_timeout=300, connect_timeout=60)
                     else:
@@ -2014,6 +2021,13 @@ async def process_video(pending, profile, status_message,
                                 audio=InputFile(output_file, filename=filename), **caption_kwargs,
                                 reply_parameters=ReplyParameters(message_id=original_message.message_id),
                                 read_timeout=300, write_timeout=300, connect_timeout=60)
+                elif profile.audio_codec == "opus" and output_info.has_audio:
+                    with output_path.open("rb") as output_file:
+                        await original_message.reply_document(
+                            document=_document_file(output_file, filename),
+                            disable_content_type_detection=True, **caption_kwargs,
+                            reply_parameters=ReplyParameters(message_id=original_message.message_id),
+                            read_timeout=300, write_timeout=300, connect_timeout=60)
                 else:
                     try:
                         with output_path.open("rb") as output_file:
