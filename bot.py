@@ -1526,7 +1526,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "message_id": query.message.message_id,
         }
         await query.edit_message_text(
-            f"Levels Editor  |  { {-4: 'Opus', -5: 'AAC'}.get(profile_id, f'Level {6 - profile_id}') }",
+            f"Levels Editor  |  { {-1: 'Passthrough', -4: 'Opus', -5: 'AAC'}.get(profile_id, f'Level {6 - profile_id}') }",
             reply_markup=_level_editor_keyboard(token, config))
         return
     if action in {"le", "les"}:
