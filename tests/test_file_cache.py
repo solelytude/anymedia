@@ -3,6 +3,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from unittest.mock import AsyncMock
 
 from file_cache import cleanup_expired_cache, get_cached_telegram_file
@@ -54,6 +55,26 @@ class TelegramFileCacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cleanup_expired_cache(folder, 1800, now), 1)
             self.assertFalse(old_file.exists())
             self.assertTrue(new_file.exists())
+
+
+class DiskPressureTests(unittest.TestCase):
+    def test_evicts_oldest_inactive_before_ttl_but_protects_active_and_requested(self):
+        from file_cache import ACTIVE_PATHS, disk_wait_seconds, managed_storage_usage
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"ANYMEDIA_STORAGE_BUDGET_BYTES": "100"}):
+            directory = Path(folder)
+            old, active, requested = [directory / name for name in ("old.bin", "active.bin", "requested.bin")]
+            for path in (old, active, requested):
+                path.write_bytes(b"x" * 30)
+            ACTIVE_PATHS.add(active)
+            try:
+                self.assertEqual(disk_wait_seconds(40, directory, protected=(requested,)), 0)
+                self.assertFalse(old.exists())
+                self.assertTrue(active.exists())
+                self.assertTrue(requested.exists())
+                self.assertEqual(managed_storage_usage(directory), 60)
+                self.assertIsNone(disk_wait_seconds(50, directory, protected=(requested,)))
+            finally:
+                ACTIVE_PATHS.discard(active)
 
 
 if __name__ == "__main__":

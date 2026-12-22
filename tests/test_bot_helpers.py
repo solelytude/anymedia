@@ -19,13 +19,13 @@ class ForwardCommentLevelTests(unittest.TestCase):
             [5, 4, 3, 2, 1],
         )
         self.assertEqual(parse_level_comment("0"), 0)
-        self.assertEqual(_profile_display_name(0), "Compression Level: 0 (Custum)")
+        self.assertEqual(_profile_display_name(0), "Custom")
         self.assertEqual(_profile_display_name(-1), "Passthrough")
         self.assertEqual(_resolve_profile(None, 1, -1).name, "Passthrough")
-        buttons = video_keyboard("abc").inline_keyboard[1]
+        buttons = video_keyboard("abc").inline_keyboard[2]
         self.assertEqual([button.text for button in buttons],
                          ["Passthrough", "Opus", "AAC", "MediaInfo"])
-        self.assertEqual(video_keyboard("abc").inline_keyboard[2][0].text, "❌ Cancel")
+        self.assertEqual(video_keyboard("abc").inline_keyboard[3][1].text, "❌ Cancel")
 
     def test_custom_editor_is_one_button_only_menu_with_save_row(self):
         from bot import CUSTOM_LEVEL_DEFAULTS
@@ -87,16 +87,16 @@ class ForwardCommentLevelTests(unittest.TestCase):
 class CustomProfileResolutionTests(unittest.TestCase):
     def test_updated_predefined_profile_defaults(self):
         self.assertEqual([PROFILES[i].video_codec for i in range(1, 6)],
-                         ["x265", "x265", "x264", "x264", "x265"])
+                         ["x265", "x265", "x265", "x265", "x265"])
         self.assertEqual([PROFILES[i].max_dimension for i in range(1, 6)],
-                         [426, 640, 640, 854, 960])
+                         [426, 640, 640, 640, 854])
         self.assertEqual([PROFILES[i].target_kib_per_30_seconds for i in range(1, 6)],
                          [560, 800, 863, 1230, 1790])
         self.assertEqual([PROFILES[i].audio_bitrate_kbps for i in range(1, 6)],
-                         [20, 20, 20, 20, 20])
+                         [15, 15, 48, 58, 58])
         self.assertEqual(
             [_approx_video_bitrate_kbps(PROFILES[i]) for i in range(1, 6)],
-            [130, 190, 210, 310, 450],
+            [120, 160, 140, 240, 270],
         )
     def test_saved_custom_profile_resolves_to_x265_settings(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -145,12 +145,12 @@ class CustomProfileResolutionTests(unittest.TestCase):
             store.save_level_profile(10, -5, {"audio": "64"})
             self.assertEqual(_resolve_profile(store, 10, -4).audio_bitrate_kbps, 56)
             self.assertEqual(_resolve_profile(store, 10, -5).audio_bitrate_kbps, 64)
-            self.assertEqual(_default_profile_choice(store, 10, 0), (0, True, "Compression Level: 0 (Custum)"))
+            self.assertEqual(_default_profile_choice(store, 10, 0), (0, True, "Custom"))
             store.save_custom_profile(10, {
                 "codec": "x264", "bitrate": "180", "resolution": "360",
                 "audio": "20", "preset": "medium", "two_pass": False,
             })
-            self.assertEqual(_default_profile_choice(store, 10, 0), (0, True, "Compression Level: 0 (Custum)"))
+            self.assertEqual(_default_profile_choice(store, 10, 0), (0, True, "Custom"))
             store.close()
 
     def test_custom_level_uses_requested_default_profile_without_saving_first(self):
@@ -173,8 +173,8 @@ class CustomProfileResolutionTests(unittest.TestCase):
             text = _encoding_levels_text(store, 123)
             self.assertIn("Resolution: 240p", text)
             self.assertIn("Resolution: 360p", text)
-            self.assertIn("Video bitrate: ~130 kbps", text)
-            self.assertIn("Video bitrate: ~190 kbps", text)
+            self.assertIn("Video bitrate: ~120 kbps", text)
+            self.assertIn("Video bitrate: ~160 kbps", text)
             self.assertIn("Preset: Medium  |  1-Pass", text)
             self.assertNotIn("Max size target:", text)
             self.assertNotIn("Encoding:", text)
@@ -186,7 +186,7 @@ class CustomProfileResolutionTests(unittest.TestCase):
     def test_approximate_bitrate_respects_fixed_and_target_based_profiles(self):
         with tempfile.TemporaryDirectory() as folder:
             store = SettingsStore(f"{folder}/settings.sqlite3")
-            self.assertEqual(_approx_video_bitrate_kbps(_resolve_profile(store, 1, 1)), 130)
+            self.assertEqual(_approx_video_bitrate_kbps(_resolve_profile(store, 1, 1)), 120)
             store.save_level_profile(1, 1, {
                 "codec": "x265", "bitrate": "400", "resolution": "240",
                 "audio": "20", "preset": "medium", "passes": "1",
@@ -327,3 +327,21 @@ class MediaInfoFormattingTests(unittest.TestCase):
         self.assertEqual(_format_media_bitrate("256000"), "256 kbps")
         self.assertEqual(_format_media_bitrate("1500000"), "1.50 Mbps")
         self.assertEqual(_format_media_size(1536), "1.50 KB")
+
+class DurationTests(unittest.TestCase):
+    def test_range_normalization(self):
+        from bot import _parse_cut_range
+        self.assertEqual(_parse_cut_range("00:20:11 - 00:18:00"), (1080, 1211))
+        self.assertEqual(_parse_cut_range("00:00:00 - 00:00:10"), (0, 10))
+        for value in ("00:00:00 - 00:00:00", "00:60:00 - 01:00:00", "bad"):
+            with self.assertRaises(ValueError):
+                _parse_cut_range(value)
+
+    def test_duration_menu_and_document_mime(self):
+        from bot import _document_file
+        import io
+        keyboard = video_keyboard("abc").inline_keyboard
+        self.assertEqual([len(row) for row in keyboard[:2]], [3, 3])
+        self.assertEqual(keyboard[3][0].text, "Duration")
+        self.assertEqual(_document_file(io.BytesIO(b"opus"), "audio.opus").mimetype,
+                         "application/octet-stream")

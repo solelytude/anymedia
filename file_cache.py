@@ -47,27 +47,61 @@ def mark_completed(path):
         os.utime(path, None)
 
 
-def disk_wait_seconds(required, directory=None, now=None):
-    """Return seconds until enough expired cache can be reclaimed, or None if impossible."""
+# A conservative application-managed budget, not the host filesystem capacity.
+# Set ANYMEDIA_STORAGE_BUDGET_BYTES to the actual volume quota if different.
+def storage_budget_bytes():
+    try:
+        return max(1, int(os.getenv("ANYMEDIA_STORAGE_BUDGET_BYTES", str(1024 ** 3))))
+    except ValueError:
+        return 1024 ** 3
+
+
+def managed_storage_usage(directory=None):
+    directory = Path(directory or CACHE_DIR)
+    if not directory.exists():
+        return 0
+    total = 0
+    for path in directory.iterdir():
+        try:
+            if path.is_file() and path.suffix in {".bin", ".part"}:
+                total += path.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def disk_wait_seconds(required, directory=None, now=None, protected=()):
+    """Reclaim oldest inactive cache immediately under pressure; never evict active files.
+
+    required is additional space (including output headroom). The budget is an
+    application limit, not a claim about the host filesystem's actual quota.
+    """
     directory = Path(directory or CACHE_DIR)
     directory.mkdir(parents=True, exist_ok=True)
-    free = shutil.disk_usage(directory).free
-    if free >= required:
+    protected = set(protected) | ACTIVE_PATHS
+    required = max(0, int(required))
+    budget = storage_budget_bytes()
+    def available():
+        return min(shutil.disk_usage(directory).free,
+                   max(0, budget - managed_storage_usage(directory)))
+    if available() >= required:
         return 0
-    current = time.time() if now is None else now
     candidates = []
     for path in directory.glob("*.bin"):
-        if path in ACTIVE_PATHS:
+        if path in protected:
             continue
         try:
-            stat = path.stat()
-            candidates.append((max(0, stat.st_mtime + CACHE_TTL_SECONDS - current), stat.st_size))
+            candidates.append((path.stat().st_mtime, path))
         except OSError:
             continue
-    for delay, size in sorted(candidates):
-        free += size
-        if free >= required:
-            return max(1, int(delay + 0.999))
+    for _, path in sorted(candidates):
+        try:
+            path.unlink()
+            logger.info("Evicted retained cache under disk pressure: %s", path.name)
+        except OSError:
+            continue
+        if available() >= required:
+            return 0
     return None
 
 

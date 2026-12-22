@@ -14,31 +14,30 @@ from profiles import DEFAULT_PROFILE_ID, PROFILE_1, PROFILE_2, PROFILE_3, PROFIL
 class ProfileConfigurationTests(unittest.TestCase):
     def test_default_and_pass_modes(self):
         self.assertEqual(DEFAULT_PROFILE_ID, 2)
-        self.assertTrue(PROFILE_1.use_two_pass)
+        self.assertFalse(PROFILE_1.use_two_pass)
         self.assertFalse(PROFILE_2.use_two_pass)
 
     def test_all_five_profiles_are_registered(self):
         self.assertEqual(set(PROFILES), {1, 2, 3, 4, 5})
 
     def test_levels_four_and_five_configuration(self):
-        self.assertEqual(PROFILE_2.name, "Level 4")
+        self.assertEqual(PROFILE_2.name, "360p LQ")
         self.assertEqual(PROFILE_2.max_dimension, 640)
-        self.assertEqual(PROFILE_2.audio_bitrate_kbps, 20)
+        self.assertEqual(PROFILE_2.audio_bitrate_kbps, 15)
         self.assertEqual(PROFILE_2.target_kib_per_30_seconds, 800)
         self.assertFalse(PROFILE_2.use_two_pass)
-        self.assertEqual(PROFILE_1.name, "Level 5")
+        self.assertEqual(PROFILE_1.name, "240p")
         self.assertEqual(PROFILE_1.max_dimension, 426)
-        self.assertEqual(PROFILE_1.audio_bitrate_kbps, 20)
+        self.assertEqual(PROFILE_1.audio_bitrate_kbps, 15)
         self.assertEqual(PROFILE_1.target_kib_per_30_seconds, 560)
-        self.assertTrue(PROFILE_1.use_two_pass)
+        self.assertFalse(PROFILE_1.use_two_pass)
 
     def test_profile_tiers(self):
         self.assertEqual([PROFILE_1.max_dimension, PROFILE_3.max_dimension,
                           PROFILE_4.max_dimension, PROFILE_5.max_dimension],
-                         [426, 640, 854, 960])
+                         [426, 640, 640, 854])
         self.assertLess(PROFILE_1.target_kib_per_30_seconds, PROFILE_2.target_kib_per_30_seconds)
-        self.assertEqual(PROFILE_1.target_kib_per_30_seconds, int(PROFILE_2.target_kib_per_30_seconds * 0.7))
-        self.assertEqual([p.audio_bitrate_kbps for p in PROFILES.values()], [20, 20, 20, 20, 20])
+        self.assertEqual([p.audio_bitrate_kbps for p in PROFILES.values()], [15, 15, 48, 58, 58])
 
 
 class BitratePlanningTests(unittest.TestCase):
@@ -176,6 +175,20 @@ class ProfileEncodingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(output_info.audio_codec, "aac")
             self.assertTrue(output_info.has_audio)
             self.assertFalse(plan.used_two_pass)
+
+    async def test_trimmed_aac_encoding(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            source = await self.create_test_video(folder)
+            output = folder / "cut.mp4"
+            _, result, _ = await encode_profile(
+                str(source), str(output), max_dimension=426, video_codec="x264",
+                audio_codec="aac", audio_bitrate_kbps=58, cut_start=1, cut_end=2)
+            self.assertAlmostEqual(result.duration_seconds, 1, delta=0.15)
+            self.assertEqual(result.audio_codec, "aac")
+            self.assertEqual(result.pixel_format, "yuv420p")
+            with self.assertRaises(EncodingError):
+                await encode_profile(str(source), str(output), cut_start=1, cut_end=10)
 
     async def test_silent_mode_removes_audio_stream(self):
         with tempfile.TemporaryDirectory() as temp:
