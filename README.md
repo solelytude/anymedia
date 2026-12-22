@@ -54,7 +54,7 @@ A private Telegram video compression bot powered by FFmpeg.
 ## Features
 - Accepts Telegram videos up to 20 MiB.
 - Restricts bot use to an SQLite-backed allowlist; the administrator can add and remove users from Telegram.
-- Offers five standard encoding profiles, a per-chat custom encoding profile, and per-chat default profile settings.
+- Offers five standard encoding profiles, a per-chat custom encoding profile, and editable audio settings for passthrough, Opus, and AAC.
 - Sends the encoded video as a reply to the original message whenever Telegram accepts video delivery.
 - Displays source and output resolution, video bitrate, audio codec/bitrate, and file size in a monospace caption.
 - Uses H.264/H.265 video, Opus audio, and MP4 output.
@@ -62,7 +62,7 @@ A private Telegram video compression bot powered by FFmpeg.
 - Automatically retries a failed two-pass encode as single-pass with the same encoding settings.
 - Never upscales the source video.
 - Analyzes motion from low-resolution samples and adjusts the target size modestly.
-- Stores each chat's default profile, authorized-user list, and persistent video queue in SQLite.
+- Stores authorized-user settings and the persistent video queue in SQLite.
 - Restores unfinished queue jobs after a process restart and processes only one video at a time.
 - Shows the compression menu for seven seconds; an exact level digit (0–5) in the Telegram forward comment immediately before a single video selects that level directly. Level 0 selects the saved custom profile.
 - Supports /cancel, /cancel_remainings, and /cancel_all for queue control.
@@ -131,7 +131,7 @@ Set TELEGRAM_BOT_TOKEN and ALLOWED_USER_IDS in .env before running. For local /m
 
 - /start — Start AnyVid.
 - /options — List available bot commands.
-- /default_compression — View or change the default encoding profile (under /options).
+
 - /monthly — View Railway workspace usage and billing-cycle reset date.
 - /manage_users — Open the administrator-only user management panel (under /options).
 - /help — List common processing errors and their causes (under /options).
