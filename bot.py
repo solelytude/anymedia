@@ -1156,13 +1156,22 @@ async def again_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _deny_access(update)
         return
     message = update.effective_message
-    reply = message.reply_to_message
-    if not reply:
-        await message.reply_text("Reply to an encoded result or a cancellation with /again.")
-        return
     chat_id = update.effective_chat.id
     user_id = update.effective_user.id
-    source_id = context.bot_data["store"].retry_source(chat_id, reply.message_id, user_id)
+    store = context.bot_data["store"]
+    reply = message.reply_to_message
+    if reply:
+        source_id = store.retry_source(chat_id, reply.message_id, user_id)
+        # Older results may predate the retry mapping. Their reply target
+        # is the original video, if Telegram includes it in the update.
+        if source_id is None:
+            parent = getattr(reply, "reply_to_message", None)
+            if parent and extract_video(parent):
+                source_id = parent.message_id
+            elif extract_video(reply):
+                source_id = reply.message_id
+    else:
+        source_id = store.latest_retry_source(chat_id, user_id)
     if source_id is None:
         await message.reply_text("Original file not found. Please send it again.")
         return
@@ -1204,6 +1213,7 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, orig
         "comment_profile_id": comment_profile_id,
     }
     lock = application.bot_data["video_intake_lock"]
+    application.bot_data["store"].remember_original_source(entry["chat_id"], message.message_id, entry["user_id"])
     application.bot_data["store"].add_video_job(
         token=token, chat_id=entry["chat_id"], user_id=entry["user_id"],
         file_id=file_id, file_size=file_size, file_name=file_name,
