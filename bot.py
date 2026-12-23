@@ -1976,7 +1976,8 @@ async def process_video(pending, profile, status_message,
                         codec = "opus" if profile.profile_id == -4 else "aac"
                         output_path = work_dir / f"audio.{codec}"
                         await extract_audio(str(input_path), str(output_path), codec,
-                            profile.audio_bitrate_kbps, FFMPEG_PATH, FFPROBE_PATH)
+                            profile.audio_bitrate_kbps, FFMPEG_PATH, FFPROBE_PATH,
+                            cut_start=profile.cut_start, cut_end=profile.cut_end)
                         source_info = output_info = bitrate_plan = None
                     elif profile.profile_id == -1:
                         source_info, output_info, bitrate_plan = await passthrough_video(
