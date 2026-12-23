@@ -280,17 +280,21 @@ def _custom_profile_summary(config):
     )
 
 
-def video_keyboard(token):
-    levels = [InlineKeyboardButton("Custom", callback_data=f"enc:{token}:0")]
-    levels += [InlineKeyboardButton(PROFILES[pid].name, callback_data=f"enc:{token}:{pid}")
-               for pid in sorted(PROFILES, reverse=True)]
-    return InlineKeyboardMarkup([
-        levels[:3], levels[3:],
-        [InlineKeyboardButton(label, callback_data=f"enc:{token}:{pid}")
-         for pid, label in [(-1, "Passthrough"), (-4, "Opus"), (-5, "AAC"), (-6, "MediaInfo")]],
-        [InlineKeyboardButton("Duration", callback_data=f"duration:{token}"),
-         InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
-    ])
+def video_keyboard(token, duration=False):
+    action = "cut" if duration else "enc"
+    def button(label, pid):
+        return InlineKeyboardButton(label, callback_data=f"{action}:{token}:{pid}")
+    rows = [
+        [button("🎞 Passthrough", -1), button("🎙 Opus", -4), button("🔉 AAC", -5)],
+        [button("📼 Custom", 0), button("🎥 480p", 1), button("🎥 360p HQ", 2)],
+        [button("📽 360p MQ", 3), button("📹 360p LQ", 4), button("📹 240p", 5)],
+        [button("📝 MediaInfo", -6)],
+    ]
+    if not duration:
+        rows[0].append(InlineKeyboardButton("✂️ Duration", callback_data=f"duration:{token}"))
+    rows[-1].append(InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}"))
+    return InlineKeyboardMarkup(rows)
+
 
 
 def _format_media_duration(value):
@@ -464,12 +468,12 @@ def _options_keyboard(is_admin=False):
     rows = [
         [InlineKeyboardButton("Custom Level", callback_data="option:custom")],
         [InlineKeyboardButton("Levels Editor", callback_data="option:editor")],
-        [InlineKeyboardButton("Help", callback_data="option:help")],
         [InlineKeyboardButton("Clean Storage", callback_data="option:clean")],
         [InlineKeyboardButton("Captions Types", callback_data="option:captions")],
     ]
     if is_admin:
         rows.insert(0, [InlineKeyboardButton("Manage Users", callback_data="option:users")])
+    rows.append([InlineKeyboardButton("Help", callback_data="option:help")])
     rows.append([InlineKeyboardButton("❌ Cancel", callback_data="option:cancel")])
     return InlineKeyboardMarkup(rows)
 
@@ -800,10 +804,12 @@ async def _show_user_list(query, store):
 
 def _parse_cut_range(value):
     import re
-    match = re.fullmatch(r"\s*(\d{2,}):([0-5]\d):([0-5]\d)\s*-\s*(\d{2,}):([0-5]\d):([0-5]\d)\s*", value)
+    match = re.fullmatch(r"\s*(\d+):(\d+):(\d+)\s*-\s*(\d+):(\d+):(\d+)\s*", value)
     if not match:
         raise ValueError("Invalid time range")
     h1, m1, s1, h2, m2, s2 = map(int, match.groups())
+    if max(m1, m2, s1, s2) > 59:
+        raise ValueError("Invalid minutes or seconds")
     a, b = h1 * 3600 + m1 * 60 + s1, h2 * 3600 + m2 * 60 + s2
     if a == b:
         raise ValueError("Empty time range")
@@ -1253,7 +1259,7 @@ async def video_queue_worker(application):
             if not row or row["state"] == "cancelled":
                 if job.status_message:
                     try:
-                        await job.status_message.edit_text("❌ Cancelled", reply_markup=None)
+                        await job.status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
                     except TelegramError:
                         pass
                 store.delete_video_job(job.token)
@@ -1265,7 +1271,7 @@ async def video_queue_worker(application):
             if not row or row["state"] == "cancelled":
                 if job.status_message:
                     try:
-                        await job.status_message.edit_text("❌ Cancelled", reply_markup=None)
+                        await job.status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
                     except TelegramError:
                         pass
                 store.delete_video_job(job.token)
@@ -1351,7 +1357,7 @@ async def _cancel_video_job(application, chat_id, user_id, token):
     if status_id:
         try:
             await application.bot.edit_message_text(
-                chat_id=chat_id, message_id=status_id, text="❌ Cancelled",
+                chat_id=chat_id, message_id=status_id, text="❌ Cancelled\n/again",
                 reply_markup=None)
             return True
         except TelegramError:
@@ -1512,7 +1518,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             message = f"Storage cleaned: {count} cached file(s), {_mb(freed)} freed. Active files were kept."
         else:
             message = "Storage cleanup cancelled."
-        await query.edit_message_text(message, reply_markup=_options_keyboard(True))
+        await query.edit_message_text(message, reply_markup=None)
         return
     if action == "help":
         target = parts[1] if len(parts) > 1 else ""
@@ -1718,19 +1724,16 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text("This request has expired.")
             return
         if action == "duration":
-            levels = [InlineKeyboardButton("Custom", callback_data=f"cut:{token}:0")]
-            levels += [InlineKeyboardButton(PROFILES[pid].name, callback_data=f"cut:{token}:{pid}") for pid in sorted(PROFILES, reverse=True)]
-            await query.edit_message_text("Duration: choose a level", reply_markup=InlineKeyboardMarkup([
-                levels[:3], levels[3:], [InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")]]))
+            await query.edit_message_text("Duration: choose a level", reply_markup=video_keyboard(token, duration=True))
         else:
             try:
                 pid = int(parts[2])
             except (ValueError, IndexError):
                 return
-            if pid not in PROFILES and pid != CUSTOM_PROFILE_ID:
+            if pid not in PROFILES and pid not in {CUSTOM_PROFILE_ID, -1, -4, -5, -6}:
                 return
             context.user_data.setdefault("cut_requests", {})[chat_id] = (token, pid)
-            await query.edit_message_text("Send the time range as text: HH:MM:SS - HH:MM:SS\nExample: 00:20:11 - 00:18:00",
+            await query.edit_message_text("Send the time range as text: HH:MM:SS - HH:MM:SS\nExample: 00:20:11 - 00:18:00\n\n00:00:00 - 00:00:00",
                 reply_markup=_cancel_keyboard(token))
         return
     if action not in {"enc", "use", "passthrough"}:
@@ -2006,6 +2009,10 @@ async def process_video(pending, profile, status_message,
                 if profile.cut_start is not None:
                     caption_kwargs["caption"] = ("Cutted\n" + caption_kwargs.get("caption", "")).strip()
                     caption_kwargs.pop("caption_entities", None)
+                if caption_kwargs.get("parse_mode") == ParseMode.HTML:
+                    caption_kwargs["caption"] += "\\n/again"
+                else:
+                    caption_kwargs["caption"] = (caption_kwargs.get("caption", "") + "\\n/again").strip()
                 filename = _output_filename(file_name)
                 if profile.profile_id in {-4, -5}:
                     filename = Path(filename).stem + (".opus" if profile.profile_id == -4 else ".aac")
@@ -2021,7 +2028,7 @@ async def process_video(pending, profile, status_message,
                                 audio=InputFile(output_file, filename=filename), **caption_kwargs,
                                 reply_parameters=ReplyParameters(message_id=original_message.message_id),
                                 read_timeout=300, write_timeout=300, connect_timeout=60)
-                elif profile.audio_codec == "opus" and output_info.has_audio:
+                elif filename.lower().endswith(".opus"):
                     with output_path.open("rb") as output_file:
                         await original_message.reply_document(
                             document=_document_file(output_file, filename),
@@ -2066,7 +2073,7 @@ async def process_video(pending, profile, status_message,
         except asyncio.CancelledError:
             if status_message:
                 try:
-                    await status_message.edit_text("❌ Cancelled", reply_markup=None)
+                    await status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
                 except TelegramError:
                     pass
             raise
