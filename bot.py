@@ -1117,6 +1117,9 @@ async def _flush_video_intake(application, generation):
                         reply_markup=video_keyboard(entry["token"]))
                     selection = asyncio.get_running_loop().create_future()
 
+                if status:
+                    application.bot_data["store"].remember_retry_source(
+                        entry["chat_id"], status.message_id, message.message_id, entry["user_id"])
                 job = VideoJob(
                     token=entry["token"], chat_id=entry["chat_id"],
                     user_id=entry["user_id"], file_id=entry["file_id"],
@@ -1154,14 +1157,20 @@ async def again_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     message = update.effective_message
     reply = message.reply_to_message
-    # The result or cancellation is a reply to the original source.
-    original = reply if reply and extract_video(reply) else (
-        reply.reply_to_message if reply else None)
-    if not original or not extract_video(original):
+    if not reply:
         await message.reply_text("Reply to an encoded result or a cancellation with /again.")
         return
-    if reply and not extract_video(reply) and not reply.from_user.is_bot:
-        await message.reply_text("Reply to an AnyMedia result or cancellation.")
+    chat_id = update.effective_chat.id
+    user_id = update.effective_user.id
+    source_id = context.bot_data["store"].retry_source(chat_id, reply.message_id, user_id)
+    if source_id is None:
+        await message.reply_text("Original file not found. Please send it again.")
+        return
+    try:
+        original = await context.bot.forward_message(
+            chat_id=chat_id, from_chat_id=chat_id, message_id=source_id)
+    except TelegramError:
+        await message.reply_text("Could not forward the original file. Please send it again.")
         return
     await receive_video(update, context, original=original)
 
@@ -1756,7 +1765,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if pid not in PROFILES and pid not in {CUSTOM_PROFILE_ID, -1, -4, -5, -6}:
                 return
             context.user_data.setdefault("cut_requests", {})[chat_id] = (token, pid)
-            await query.edit_message_text("Send the time range as text: HH:MM:SS - HH:MM:SS\nExample: 00:20:11 - 00:18:00\n\n00:00:00 - 00:00:00",
+            await query.edit_message_text("Send the time range as text: HH:MM:SS - HH:MM:SS\nExample: 00:20:11 - 00:18:00\n\n<code>00:00:00 - 00:00:00</code>",
+                parse_mode=ParseMode.HTML,
                 reply_markup=_cancel_keyboard(token))
         return
     if action not in {"enc", "use", "passthrough"}:
@@ -2034,27 +2044,27 @@ async def process_video(pending, profile, status_message,
                     caption_kwargs["caption"] = ("Cutted\n" + caption_kwargs.get("caption", "")).strip()
                     caption_kwargs.pop("caption_entities", None)
                 if caption_kwargs.get("parse_mode") == ParseMode.HTML:
-                    caption_kwargs["caption"] += "\\n/again"
+                    caption_kwargs["caption"] += "\n/again"
                 else:
-                    caption_kwargs["caption"] = (caption_kwargs.get("caption", "") + "\\n/again").strip()
+                    caption_kwargs["caption"] = (caption_kwargs.get("caption", "") + "\n/again").strip()
                 filename = _output_filename(file_name)
                 if profile.profile_id in {-4, -5}:
                     filename = Path(filename).stem + (".opus" if profile.profile_id == -4 else ".aac")
                     if profile.profile_id == -4:
                         with output_path.open("rb") as output_file:
-                            await original_message.reply_document(
+                            sent = await original_message.reply_document(
                                 document=_document_file(output_file, filename), disable_content_type_detection=True, **caption_kwargs,
                                 reply_parameters=ReplyParameters(message_id=original_message.message_id),
                                 read_timeout=300, write_timeout=300, connect_timeout=60)
                     else:
                         with output_path.open("rb") as output_file:
-                            await original_message.reply_audio(
+                            sent = await original_message.reply_audio(
                                 audio=InputFile(output_file, filename=filename), **caption_kwargs,
                                 reply_parameters=ReplyParameters(message_id=original_message.message_id),
                                 read_timeout=300, write_timeout=300, connect_timeout=60)
                 elif filename.lower().endswith(".opus"):
                     with output_path.open("rb") as output_file:
-                        await original_message.reply_document(
+                        sent = await original_message.reply_document(
                             document=_document_file(output_file, filename),
                             disable_content_type_detection=True, **caption_kwargs,
                             reply_parameters=ReplyParameters(message_id=original_message.message_id),
@@ -2062,7 +2072,7 @@ async def process_video(pending, profile, status_message,
                 else:
                     try:
                         with output_path.open("rb") as output_file:
-                                await original_message.reply_video(
+                                sent = await original_message.reply_video(
                                 video=InputFile(output_file, filename=filename),
                                 **caption_kwargs,
                                 reply_parameters=ReplyParameters(message_id=original_message.message_id),
@@ -2072,11 +2082,14 @@ async def process_video(pending, profile, status_message,
                         logger.warning("sendVideo failed; retrying as document (%s)",
                                        type(send_error).__name__)
                         with output_path.open("rb") as output_file:
-                            await original_message.reply_document(
+                            sent = await original_message.reply_document(
                                 document=InputFile(output_file, filename=filename),
                                 **caption_kwargs,
                                 reply_parameters=ReplyParameters(message_id=original_message.message_id),
                                 read_timeout=300, write_timeout=300, connect_timeout=60)
+                context.bot_data["store"].remember_retry_source(
+                    original_message.chat_id, sent.message_id, original_message.message_id,
+                    pending[1])
             mark_completed(input_path)
             key = _encode_key(file_id, file_unique_id, original_profile, original_include_audio)
             context.bot_data["store"].mark_encode_completed(*key)
