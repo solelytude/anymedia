@@ -32,7 +32,7 @@ from file_cache import (ACTIVE_PATHS, CACHE_DIR, CACHE_TTL_SECONDS, _cache_path,
 from profiles import CUSTOM_PROFILE_ID, DEFAULT_PROFILE_ID, EncodingProfile, PROFILES
 from storage import SettingsStore
 from recaption import recaption_command, remember_output
-from delete_files import (TrackingBot, init_deletions, observe, bind_output, delete_command, delete_keyboard, delete_files_callback)
+from delete_files import (TrackingBot, init_deletions, observe, bind_output, delete_command, delete_keyboard, delete_files_callback, resolve_retry_source)
 from resource_monitor import ProcessTreeResourceMonitor
 
 load_dotenv()
@@ -289,8 +289,8 @@ def video_keyboard(token, duration=False):
         return InlineKeyboardButton(label, callback_data=f"{action}:{token}:{pid}")
     rows = [
         [button("🎞 Passthrough", -1), button("🎙 Opus", -4), button("🔉 AAC", -5)],
-        [button("📼 Custom", 0), button("🎥 480p", 1), button("🎥 360p HQ", 2)],
-        [button("📽 360p MQ", 3), button("📹 360p LQ", 4), button("📹 240p", 5)],
+        [button("📼 Custom", 0), button("📹 240p", 1), button("📹 360p LQ", 2)],
+        [button("📽 360p MQ", 3), button("🎥 360p HQ", 4), button("🎥 480p", 5)],
         [button("📝 MediaInfo", -6)],
     ]
     if not duration:
@@ -1164,18 +1164,13 @@ async def again_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     store = context.bot_data["store"]
     reply = message.reply_to_message
-    if reply:
-        source_id = store.retry_source(chat_id, reply.message_id, user_id)
-        # Older results may predate the retry mapping. Their reply target
-        # is the original video, if Telegram includes it in the update.
-        if source_id is None:
-            parent = getattr(reply, "reply_to_message", None)
-            if parent and extract_video(parent):
-                source_id = parent.message_id
-            elif extract_video(reply):
-                source_id = reply.message_id
-    else:
-        source_id = store.latest_retry_source(chat_id, user_id)
+    source_id = resolve_retry_source(store, chat_id, reply, user_id)
+    if source_id is None and reply:
+        parent = getattr(reply, "reply_to_message", None)
+        if parent and extract_video(parent):
+            source_id = parent.message_id
+        elif extract_video(reply):
+            source_id = reply.message_id
     if source_id is None:
         await message.reply_text("Original file not found. Please send it again.")
         return
