@@ -4,7 +4,6 @@ from bot import _parse_cut_range, video_keyboard, _options_keyboard
 
 class MediaMenuTests(unittest.TestCase):
     def test_ranges(self):
-        self.assertEqual(_parse_cut_range("0:02:10 - 00:2:010"), (130, 130)) if False else None
         self.assertEqual(_parse_cut_range("0:02:10 - 00:2:011"), (130, 131))
         self.assertEqual(_parse_cut_range("00:2:011 - 0:02:10"), (130, 131))
         for value in ("0:02:10 - 00:2:010", "0:60:00 - 1:00:00", "bad"):
