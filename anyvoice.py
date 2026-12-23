@@ -149,6 +149,10 @@ async def callback(update, context):
     parts = (q.data or "").split(":")
     store = context.bot_data["voice_store"]
     chat = update.effective_chat.id
+    if parts[0] == "deletefiles":
+        await q.answer()
+        await delete_files_callback(update, context, InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="voicedelete:back")]]))
+        return
     if parts[0] == "voicedelete":
         await q.answer()
         if len(parts) == 2 and parts[1] == "menu":
@@ -312,8 +316,7 @@ async def init(app):
 def main():
     if not TOKEN:
         raise SystemExit("ANYVOICE_BOT_TOKEN is missing.")
-    app = (Application.builder().bot(TrackingBot(token=TOKEN, base_url="http://127.0.0.1:8081/bot", base_file_url="http://127.0.0.1:8081/file/bot", local_mode=True)).base_url("http://127.0.0.1:8081/bot")
-           .base_file_url("http://127.0.0.1:8081/file/bot").local_mode(True).post_init(init)
+    app = (Application.builder().bot(TrackingBot(token=TOKEN, base_url="http://127.0.0.1:8081/bot", base_file_url="http://127.0.0.1:8081/file/bot", local_mode=True)).post_init(init)
            .get_updates_read_timeout(40).get_updates_write_timeout(30)
            .get_updates_connect_timeout(15).get_updates_pool_timeout(15).build())
     app.add_handler(CommandHandler("captions_types", captions_types))
