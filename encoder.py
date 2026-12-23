@@ -349,7 +349,7 @@ async def media_stream_sizes(input_path, ffprobe_path="ffprobe"):
     return sizes
 
 
-async def extract_audio(input_path, output_path, codec, bitrate, ffmpeg_path="ffmpeg", ffprobe_path="ffprobe"):
+async def extract_audio(input_path, output_path, codec, bitrate, ffmpeg_path="ffmpeg", ffprobe_path="ffprobe", cut_start=None, cut_end=None):
     if codec not in {"opus", "aac"}:
         raise EncodingError("Unsupported audio codec.")
     source = await probe_video(input_path, ffprobe_path)
@@ -357,8 +357,10 @@ async def extract_audio(input_path, output_path, codec, bitrate, ffmpeg_path="ff
         raise EncodingError("The source has no audio stream.")
     encoder = "libopus" if codec == "opus" else "aac"
     options = ["-vbr", "off", "-application", "audio"] if codec == "opus" else []
+    cut = (["-ss", str(cut_start), "-t", str(cut_end - cut_start)]
+           if cut_start is not None and cut_end is not None else [])
     await _run_process(ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error", "-nostdin",
-                       "-i", str(input_path), "-map", "0:a:0", "-vn", "-sn", "-dn",
+                       "-i", str(input_path), *cut, "-map", "0:a:0", "-vn", "-sn", "-dn",
                        "-c:a", encoder, "-b:a", f"{int(bitrate)}k", *options,
                        "-f", "opus" if codec == "opus" else "adts", str(output_path),
                        timeout_seconds=1800, capture_stdout=False)

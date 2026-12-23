@@ -22,9 +22,9 @@ class ForwardCommentLevelTests(unittest.TestCase):
         self.assertEqual(_profile_display_name(0), "Custom")
         self.assertEqual(_profile_display_name(-1), "Passthrough")
         self.assertEqual(_resolve_profile(None, 1, -1).name, "Passthrough")
-        buttons = video_keyboard("abc").inline_keyboard[2]
+        buttons = video_keyboard("abc").inline_keyboard[0]
         self.assertEqual([button.text for button in buttons],
-                         ["Passthrough", "Opus", "AAC", "MediaInfo"])
+                         ["🎞 Passthrough", "🎙 Opus", "🔉 AAC", "✂️ Duration"])
         self.assertEqual(video_keyboard("abc").inline_keyboard[3][1].text, "❌ Cancel")
 
     def test_custom_editor_is_one_button_only_menu_with_save_row(self):
@@ -295,7 +295,7 @@ class NewMediaMenuTests(unittest.TestCase):
         self.assertEqual([button.text for button in aac.inline_keyboard[1]],
                          ["✓ 56 kbps", "64 kbps"])
         labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
-        self.assertEqual(labels[labels.index("Help") + 1:labels.index("Captions Types")], ["Clean Storage"])
+        self.assertEqual(labels[-2:], ["Help", "❌ Cancel"])
         self.assertNotIn("Default Compression", labels)
         from bot import _resolve_profile
         with tempfile.TemporaryDirectory() as folder:
@@ -341,7 +341,7 @@ class DurationTests(unittest.TestCase):
         from bot import _document_file
         import io
         keyboard = video_keyboard("abc").inline_keyboard
-        self.assertEqual([len(row) for row in keyboard[:2]], [3, 3])
-        self.assertEqual(keyboard[3][0].text, "Duration")
+        self.assertEqual([len(row) for row in keyboard], [4, 3, 3, 2])
+        self.assertEqual(keyboard[0][3].text, "✂️ Duration")
         self.assertEqual(_document_file(io.BytesIO(b"opus"), "audio.opus").mimetype,
                          "application/octet-stream")
