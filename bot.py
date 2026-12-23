@@ -1148,17 +1148,37 @@ async def _flush_video_intake(application, generation):
                     await _safe_reply(entry["message"], "❌ Could not prepare the video menu. Please send it again.")
 
 
-async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def again_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _is_authorized(update):
         await _deny_access(update)
         return
     message = update.effective_message
+    reply = message.reply_to_message
+    # The result or cancellation is a reply to the original source.
+    original = reply if reply and extract_video(reply) else (
+        reply.reply_to_message if reply else None)
+    if not original or not extract_video(original):
+        await message.reply_text("Reply to an encoded result or a cancellation with /again.")
+        return
+    if reply and not extract_video(reply) and not reply.from_user.is_bot:
+        await message.reply_text("Reply to an AnyMedia result or cancellation.")
+        return
+    await receive_video(update, context, original=original)
+
+
+async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, original=None):
+    if not _is_authorized(update):
+        await _deny_access(update)
+        return
+    message = original or update.effective_message
     video_data = extract_video(message)
     if not video_data:
         return
     file_id, file_size, file_name, file_unique_id = video_data
     application = context.application
     token = uuid.uuid4().hex[:12]
+    if original is not None:
+        application.bot_data.setdefault("retry_tokens", set()).add(token)
     level_comments = application.bot_data.setdefault("level_comments", {})
     comment_key = (update.effective_chat.id, update.effective_user.id)
     previous_comment = level_comments.pop(comment_key, None)
@@ -1200,6 +1220,8 @@ def _encode_key(file_id, unique_id, profile, include_audio):
 
 async def _already_processing(application, job, profile, include_audio):
     store = application.bot_data["store"]
+    if job.token in application.bot_data.get("retry_tokens", set()):
+        return False
     key = _encode_key(job.file_id, job.file_unique_id, profile, include_audio)
     if store.encode_completed(*key):
         return True
@@ -1318,6 +1340,7 @@ async def video_queue_worker(application):
                 application.bot_data["active_job"] = None
                 application.bot_data["active_task"] = None
             store.delete_video_job(job.token)
+            application.bot_data.get("retry_tokens", set()).discard(job.token)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -2232,6 +2255,7 @@ def main():
         .get_updates_pool_timeout(15)
         .build()
     )
+    application.add_handler(CommandHandler("again", again_command))
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("options", options_menu))
     application.add_handler(CommandHandler("help", help_menu))
