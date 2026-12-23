@@ -26,6 +26,20 @@ class ForwardCommentLevelTests(unittest.TestCase):
         self.assertEqual([button.text for button in buttons],
                          ["🎞 Passthrough", "🎙 Opus", "🔉 AAC", "✂️ Duration"])
         self.assertEqual(video_keyboard("abc").inline_keyboard[3][1].text, "❌ Cancel")
+        rows = video_keyboard("abc").inline_keyboard
+        self.assertEqual([[button.text for button in row] for row in rows], [
+            ["🎞 Passthrough", "🎙 Opus", "🔉 AAC", "✂️ Duration"],
+            ["📼 Custom", "🎥 480p", "🎥 360p HQ"],
+            ["📽 360p MQ", "📹 360p LQ", "📹 240p"],
+            ["📝 MediaInfo", "❌ Cancel"],
+        ])
+        self.assertEqual([[button.callback_data.rsplit(":", 1)[-1] for button in row]
+                          for row in rows], [
+            ["-1", "-4", "-5", "abc"],
+            ["0", "5", "4"],
+            ["3", "2", "1"],
+            ["-6", "abc"],
+        ])
 
     def test_custom_editor_is_one_button_only_menu_with_save_row(self):
         from bot import CUSTOM_LEVEL_DEFAULTS
@@ -64,7 +78,7 @@ class ForwardCommentLevelTests(unittest.TestCase):
         self.assertIn("Captions Types", option_labels)
         self.assertNotIn("Levels Editor (Beta)", option_labels)
         self.assertNotIn("Levels Editor (Beta)", help_labels)
-        self.assertEqual(option_labels[-1], "❌ Cancel")
+        self.assertEqual(option_labels[-1], "❌ Close")
         self.assertEqual(help_labels[-1], "⬅️ Back")
 
     def test_non_level_comments_are_ignored(self):
@@ -295,7 +309,7 @@ class NewMediaMenuTests(unittest.TestCase):
         self.assertEqual([button.text for button in aac.inline_keyboard[1]],
                          ["✓ 56 kbps", "64 kbps"])
         labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
-        self.assertEqual(labels[-2:], ["Help", "❌ Cancel"])
+        self.assertEqual(labels[-2:], ["Help", "❌ Close"])
         self.assertNotIn("Default Compression", labels)
         from bot import _resolve_profile
         with tempfile.TemporaryDirectory() as folder:
