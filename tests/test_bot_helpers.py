@@ -345,3 +345,19 @@ class DurationTests(unittest.TestCase):
         self.assertEqual(keyboard[0][3].text, "✂️ Duration")
         self.assertEqual(_document_file(io.BytesIO(b"opus"), "audio.opus").mimetype,
                          "application/octet-stream")
+
+
+class AnyMediaProfileButtonMappingTests(unittest.TestCase):
+    def test_profile_buttons_use_the_matching_internal_profile_ids(self):
+        rows = video_keyboard("abc").inline_keyboard
+        mapping = {
+            button.text.replace("🎥 ", "").replace("📹 ", "").replace("📽 ", ""):
+                int(button.callback_data.rsplit(":", 1)[1])
+            for row in rows for button in row
+            if button.callback_data.startswith("enc:")
+        }
+        self.assertEqual(mapping["240p"], 1)
+        self.assertEqual(mapping["360p LQ"], 2)
+        self.assertEqual(mapping["360p MQ"], 3)
+        self.assertEqual(mapping["360p HQ"], 4)
+        self.assertEqual(mapping["480p"], 5)
