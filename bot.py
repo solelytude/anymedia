@@ -1135,7 +1135,7 @@ async def _flush_video_intake(application, generation):
                     file_unique_id=entry["file_unique_id"],
                     default_include_audio=default_include_audio,
                     default_display_name=default_display_name,
-                    source_message_id=entry.get("source_message_id", message.message_id))
+                    source_message_id=(entry.get("source_message_id") or application.bot_data["store"].retry_source(entry["chat_id"], message.message_id, entry["user_id"]) or message.message_id))
                 if auto_profile_id is None:
                     pending_videos[job.token] = job
                 application.bot_data["store"].update_video_job(
@@ -1212,6 +1212,10 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, orig
     lock = application.bot_data["video_intake_lock"]
     application.bot_data["store"].remember_original_source(
         entry["chat_id"], entry["source_message_id"], entry["user_id"])
+    if entry["source_message_id"] != message.message_id:
+        application.bot_data["store"].remember_retry_source(
+            entry["chat_id"], message.message_id,
+            entry["source_message_id"], entry["user_id"])
     application.bot_data["store"].add_video_job(
         token=token, chat_id=entry["chat_id"], user_id=entry["user_id"],
         file_id=file_id, file_size=file_size, file_name=file_name,
