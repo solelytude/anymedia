@@ -362,5 +362,21 @@ class SettingsStore:
             (chat_id, message_id, user_id)).fetchone()
         return row[0] if row else None
 
+    def latest_retry_source(self, chat_id, user_id):
+        row = self._connection.execute(
+            "SELECT source_id FROM retry_sources WHERE chat_id=? AND user_id=? "
+            "AND message_id=source_id ORDER BY rowid DESC LIMIT 1", (int(chat_id), int(user_id))).fetchone()
+        if row is None:
+            # Backward compatibility with results recorded before originals were tracked.
+            row = self._connection.execute(
+                "SELECT source_id FROM retry_sources WHERE chat_id=? AND user_id=? "
+                "ORDER BY rowid DESC LIMIT 1", (int(chat_id), int(user_id))).fetchone()
+        return row[0] if row else None
+
+    def remember_original_source(self, chat_id, source_id, user_id):
+        # Record the source itself so /again works even without a reply, and
+        # retain it after the job is deleted or the process restarts.
+        self.remember_retry_source(chat_id, source_id, source_id, user_id)
+
     def close(self) -> None:
         self._connection.close()
