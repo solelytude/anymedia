@@ -30,6 +30,7 @@ from file_cache import (ACTIVE_PATHS, CACHE_DIR, CACHE_TTL_SECONDS, _cache_path,
                         cleanup_expired_cache, disk_wait_seconds, get_cached_telegram_file, mark_completed, clean_storage)
 from profiles import CUSTOM_PROFILE_ID, DEFAULT_PROFILE_ID, EncodingProfile, PROFILES
 from storage import SettingsStore
+from recaption import recaption_command, remember_output
 from resource_monitor import ProcessTreeResourceMonitor
 
 load_dotenv()
@@ -2054,9 +2055,9 @@ async def process_video(pending, profile, status_message,
                     caption_kwargs["caption"] = ("Cutted\n" + caption_kwargs.get("caption", "")).strip()
                     caption_kwargs.pop("caption_entities", None)
                 if caption_kwargs.get("parse_mode") == ParseMode.HTML:
-                    caption_kwargs["caption"] += "\n/again"
+                    caption_kwargs["caption"] += "\n/again · /recaption"
                 else:
-                    caption_kwargs["caption"] = (caption_kwargs.get("caption", "") + "\n/again").strip()
+                    caption_kwargs["caption"] = (caption_kwargs.get("caption", "") + "\n/again · /recaption").strip()
                 filename = _output_filename(file_name)
                 if profile.profile_id in {-4, -5}:
                     filename = Path(filename).stem + (".opus" if profile.profile_id == -4 else ".aac")
@@ -2100,6 +2101,8 @@ async def process_video(pending, profile, status_message,
                 context.bot_data["store"].remember_retry_source(
                     original_message.chat_id, sent.message_id, original_message.message_id,
                     pending[1])
+                remember_output(context.bot_data["store"], sent, pending[1],
+                                original_message.caption, original_message.caption_entities)
             mark_completed(input_path)
             key = _encode_key(file_id, file_unique_id, original_profile, original_include_audio)
             context.bot_data["store"].mark_encode_completed(*key)
@@ -2240,6 +2243,7 @@ async def post_init(application: Application):
     public_commands = [
         BotCommand("start", "Start AnyMedia"),
         BotCommand("options", "AnyMedia options"),
+        BotCommand("recaption", "Resend encoded file with original caption"),
         BotCommand("monthly", "Monthly Usage"),
     ]
     await application.bot.set_my_commands(public_commands)
@@ -2280,6 +2284,7 @@ def main():
         .build()
     )
     application.add_handler(CommandHandler("again", again_command))
+    application.add_handler(CommandHandler("recaption", recaption_command))
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("options", options_menu))
     application.add_handler(CommandHandler("help", help_menu))
