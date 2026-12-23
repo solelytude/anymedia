@@ -309,7 +309,7 @@ class NewMediaMenuTests(unittest.TestCase):
         self.assertEqual([button.text for button in aac.inline_keyboard[1]],
                          ["✓ 56 kbps", "64 kbps"])
         labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
-        self.assertEqual(labels[-2:], ["Help", "❌ Cancel"])
+        self.assertEqual(labels[-2:], ["Help", "❌ Close"])
         self.assertNotIn("Default Compression", labels)
         from bot import _resolve_profile
         with tempfile.TemporaryDirectory() as folder:
