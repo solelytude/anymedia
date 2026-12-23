@@ -1387,7 +1387,7 @@ async def _cancel_video_job(application, chat_id, user_id, token):
             pass
     try:
         await application.bot.send_message(
-            chat_id=chat_id, text="❌ Cancelled",
+            chat_id=chat_id, text="❌ Cancelled\n/again",
             reply_parameters=ReplyParameters(message_id=target["original_message_id"]))
     except TelegramError:
         logger.exception("Could not post cancellation confirmation for job %s.", token)
