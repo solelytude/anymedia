@@ -21,6 +21,7 @@ from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton,
                       MessageEntity, ReplyParameters, Update)
 from telegram.constants import ChatAction, ParseMode
 from telegram.error import BadRequest, TelegramError
+from telegram.request import HTTPXRequest
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
@@ -2276,14 +2277,10 @@ def main():
         raise SystemExit("TELEGRAM_BOT_TOKEN is missing. Set it in your environment variables.")
     application = (
         Application.builder()
-        .bot(TrackingBot(token=BOT_TOKEN, base_url="http://127.0.0.1:8081/bot", base_file_url="http://127.0.0.1:8081/file/bot", local_mode=True))
+        .bot(TrackingBot(token=BOT_TOKEN, base_url="http://127.0.0.1:8081/bot", base_file_url="http://127.0.0.1:8081/file/bot", local_mode=True,
+                         get_updates_request=HTTPXRequest(read_timeout=40, write_timeout=30,
+                                                          connect_timeout=15, pool_timeout=15)))
         .post_init(post_init)
-        # getUpdates HTTP timeouts belong to the builder in PTB 21.x/22.x,
-        # not to Application.run_polling().
-        .get_updates_read_timeout(40)
-        .get_updates_write_timeout(30)
-        .get_updates_connect_timeout(15)
-        .get_updates_pool_timeout(15)
         .build()
     )
     application.add_handler(CommandHandler("again", again_command))
