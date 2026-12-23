@@ -10,6 +10,7 @@ from pathlib import Path
 from telegram import (BotCommand, InlineKeyboardButton, InlineKeyboardMarkup,
                       InputFile, MessageEntity, ReplyParameters, Update)
 from telegram.error import TelegramError
+from telegram.request import HTTPXRequest
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, filters)
 
@@ -327,9 +328,9 @@ async def init(app):
 def main():
     if not TOKEN:
         raise SystemExit("ANYVOICE_BOT_TOKEN is missing.")
-    app = (Application.builder().bot(TrackingBot(token=TOKEN, base_url="http://127.0.0.1:8081/bot", base_file_url="http://127.0.0.1:8081/file/bot", local_mode=True)).post_init(init)
-           .get_updates_read_timeout(40).get_updates_write_timeout(30)
-           .get_updates_connect_timeout(15).get_updates_pool_timeout(15).build())
+    app = (Application.builder().bot(TrackingBot(token=TOKEN, base_url="http://127.0.0.1:8081/bot", base_file_url="http://127.0.0.1:8081/file/bot", local_mode=True,
+                get_updates_request=HTTPXRequest(read_timeout=40, write_timeout=30,
+                                                 connect_timeout=15, pool_timeout=15))).post_init(init).build())
     app.add_handler(CommandHandler("captions_types", captions_types))
     app.add_handler(CommandHandler("recaption", recaption_command))
     app.add_handler(CommandHandler("delete", delete_command))
