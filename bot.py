@@ -2065,9 +2065,9 @@ async def process_video(pending, profile, status_message,
                     caption_kwargs["caption"] = ("Cutted\n" + caption_kwargs.get("caption", "")).strip()
                     caption_kwargs.pop("caption_entities", None)
                 source_message_id = pending[7] if len(pending) > 7 and pending[7] else original_message.message_id
-                action_commands = "/again · /delete"
+                action_commands = f"/again {source_message_id} · /delete {source_message_id}"
                 if caption_type == "specs":
-                    action_commands = "/again · /recaption · /delete"
+                    action_commands = f"/again {source_message_id} · /recaption {source_message_id} · /delete {source_message_id}"
                 caption_kwargs["caption"] = (caption_kwargs.get("caption", "") + "\n" + action_commands).strip()
                 filename = _output_filename(file_name)
                 if profile.profile_id in {-4, -5}:
