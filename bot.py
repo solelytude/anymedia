@@ -1164,11 +1164,14 @@ async def again_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     chat_id, user_id = update.effective_chat.id, update.effective_user.id
     args = getattr(context, "args", []) or []
-    if not args:
-        await message.reply_text("Use /again with the source ID shown in the encoded file caption.")
+    from delete_files import resolve_action_source, resolve_retry_source
+    store = context.bot_data["store"]
+    source_id = (resolve_action_source(store, chat_id, args[0], user_id) if args else
+                 resolve_retry_source(store, chat_id, message.reply_to_message, user_id)
+                 if message.reply_to_message else None)
+    if source_id is None and not args:
+        await message.reply_text("Reply to the encoded file with /again, or use its Again button.")
         return
-    from delete_files import resolve_action_source
-    source_id = resolve_action_source(context.bot_data["store"], chat_id, args[0], user_id)
     if source_id is None:
         await message.reply_text("Original file not found, or it does not belong to your account.")
         return
@@ -2062,9 +2065,9 @@ async def process_video(pending, profile, status_message,
                     caption_kwargs["caption"] = ("Cutted\n" + caption_kwargs.get("caption", "")).strip()
                     caption_kwargs.pop("caption_entities", None)
                 source_message_id = pending[7] if len(pending) > 7 and pending[7] else original_message.message_id
-                action_commands = f"/again {source_message_id} · /delete {source_message_id}"
+                action_commands = "/again · /delete"
                 if caption_type == "specs":
-                    action_commands = f"/again {source_message_id} · /recaption {source_message_id} · /delete {source_message_id}"
+                    action_commands = "/again · /recaption · /delete"
                 caption_kwargs["caption"] = (caption_kwargs.get("caption", "") + "\n" + action_commands).strip()
                 filename = _output_filename(file_name)
                 if profile.profile_id in {-4, -5}:
@@ -2301,7 +2304,13 @@ def main():
     application.add_handler(CommandHandler("cancel", cancel_command))
     application.add_handler(CommandHandler("cancel_remainings", cancel_remainings))
     application.add_handler(CommandHandler("cancel_all", cancel_all))
-    application.add_handler(CallbackQueryHandler(handle_callback))
+    async def dispatch_callback(update, context):
+        if (update.callback_query.data or "").startswith("fileaction:"):
+            from delete_files import file_action_callback
+            await file_action_callback(update, context, again_command)
+        else:
+            await handle_callback(update, context)
+    application.add_handler(CallbackQueryHandler(dispatch_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_admin_text))
     application.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
     logger.info("AnyMedia bot is starting.")
