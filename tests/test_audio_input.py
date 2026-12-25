@@ -15,6 +15,14 @@ class AudioInputTests(unittest.TestCase):
             self.assertEqual(result[0], "id")
             self.assertEqual(result[3], "unique")
 
+    def test_generic_audio_document(self):
+        doc = SimpleNamespace(file_id="id", file_size=123, file_name="song.opus",
+                              file_unique_id="unique", mime_type="application/octet-stream")
+        message = SimpleNamespace(video=None, audio=None, voice=None, document=doc)
+        self.assertEqual(extract_video(message)[0], "id")
+        doc.file_name = "archive.zip"
+        self.assertIsNone(extract_video(message))
+
     def test_audio_menu_and_duration(self):
         for duration in (False, True):
             rows = audio_keyboard("abc", duration).inline_keyboard
