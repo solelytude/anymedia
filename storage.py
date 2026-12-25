@@ -281,7 +281,7 @@ class SettingsStore:
                 token, chat_id, user_id, file_id, file_unique_id, file_size, file_name,
                 caption, caption_entities, original_message_id, media_group_id,
                 status_message_id, state, selected_profile_id, include_audio, display_name,
-                menu_deadline
+                menu_deadline, media_kind
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (token, int(chat_id), int(user_id), file_id, file_unique_id, file_size, file_name,
               caption, (json.dumps(caption_entities, separators=(",", ":"))
