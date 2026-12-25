@@ -77,12 +77,13 @@ class VideoJob:
     default_include_audio: bool = True
     default_display_name: str | None = None
     source_message_id: int | None = None
+    media_kind: str = "video"
 
     @property
     def pending(self):
         return (self.chat_id, self.user_id, self.file_id, self.original_message,
                 self.file_size, self.file_name, self.file_unique_id,
-                self.source_message_id)
+                self.source_message_id, self.media_kind)
 
 
 pending_videos: dict[str, VideoJob] = {}
@@ -285,6 +286,17 @@ def _custom_profile_summary(config):
     )
 
 
+def audio_keyboard(token, duration=False):
+    action = "cut" if duration else "enc"
+    rows = [[InlineKeyboardButton("🎙 Opus", callback_data=f"{action}:{token}:-4"),
+             InlineKeyboardButton("🔉 AAC", callback_data=f"{action}:{token}:-5")]]
+    if not duration:
+        rows.append([InlineKeyboardButton("✂️ Duration", callback_data=f"duration:{token}")])
+    rows.append([InlineKeyboardButton("📝 MediaInfo", callback_data=f"{action}:{token}:-6"),
+                 InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")])
+    return InlineKeyboardMarkup(rows)
+
+
 def video_keyboard(token, duration=False):
     action = "cut" if duration else "enc"
     def button(label, pid):
@@ -448,7 +460,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await update.effective_message.reply_text(
         "Welcome to AnyMedia!\n\n"
-        "Send or forward a video to get started. "
+        "Send or forward a video or audio file to get started. "
         "Use /options to view bot commands and /monthly for Railway resource usage.")
 
 
@@ -938,11 +950,28 @@ def parse_level_comment(text):
     return None
 
 
+def _is_audio_document(document):
+    if not document:
+        return False
+    mime = (document.mime_type or "").lower()
+    if mime.startswith("audio/"):
+        return True
+    return (mime in {"", "application/octet-stream"} and
+            Path(document.file_name or "").suffix.lower() in
+            {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma", ".aiff", ".alac"})
+
+
 def extract_video(message):
     if message.video:
         return (message.video.file_id, message.video.file_size, message.video.file_name,
                 message.video.file_unique_id)
-    if message.document and (message.document.mime_type or "").startswith("video/"):
+    if message.audio:
+        return (message.audio.file_id, message.audio.file_size, message.audio.file_name,
+                message.audio.file_unique_id)
+    if message.voice:
+        return (message.voice.file_id, message.voice.file_size, "voice.ogg",
+                message.voice.file_unique_id)
+    if message.document and ((message.document.mime_type or "").startswith("video/") or _is_audio_document(message.document)):
         return (message.document.file_id, message.document.file_size, message.document.file_name,
                 message.document.file_unique_id)
     return None
@@ -971,6 +1000,9 @@ class StoredTelegramMessage:
 
     async def reply_document(self, **kwargs):
         return await self.bot.send_document(chat_id=self.chat_id, **kwargs)
+
+    async def reply_audio(self, **kwargs):
+        return await self.bot.send_audio(chat_id=self.chat_id, **kwargs)
 
 
 class StoredStatusMessage:
@@ -1093,6 +1125,8 @@ async def _flush_video_intake(application, generation):
                 except Exception:
                     logger.exception("Could not read the default profile; using the built-in default.")
 
+                if entry.get("media_kind") == "audio":
+                    default_profile, default_include_audio, default_display_name = -4, True, "Opus"
                 message = entry["message"]
                 comment_profile_id = persisted.get("selected_profile_id")
                 if comment_profile_id is not None:
@@ -1119,14 +1153,14 @@ async def _flush_video_intake(application, generation):
                     status = await _safe_reply(
                         message,
                         f"{name_text}\nSize: {size_text}\nChoose the compression level:",
-                        reply_markup=video_keyboard(entry["token"]))
+                        reply_markup=(audio_keyboard if entry.get("media_kind") == "audio" else video_keyboard)(entry["token"]))
                     selection = asyncio.get_running_loop().create_future()
 
                 if status:
                     application.bot_data["store"].remember_retry_source(
                         entry["chat_id"], status.message_id, message.message_id, entry["user_id"])
                 job = VideoJob(
-                    token=entry["token"], chat_id=entry["chat_id"],
+                    token=entry["token"], media_kind=entry.get("media_kind", "video"), chat_id=entry["chat_id"],
                     user_id=entry["user_id"], file_id=entry["file_id"],
                     original_message=message, status_message=status,
                     selection=selection, default_profile_id=default_profile,
@@ -1193,6 +1227,9 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, orig
     if not video_data:
         return
     file_id, file_size, file_name, file_unique_id = video_data
+    media_kind = ("audio" if (message.audio or message.voice or
+                  _is_audio_document(message.document))
+                  else "video")
     application = context.application
     token = uuid.uuid4().hex[:12]
     if original is not None:
@@ -1207,7 +1244,7 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, orig
         "user_id": update.effective_user.id, "file_id": file_id,
         "file_size": file_size, "file_name": file_name,
         "file_unique_id": file_unique_id,
-        "message": message, "media_group_id": message.media_group_id,
+        "message": message, "media_group_id": message.media_group_id, "media_kind": media_kind,
         "source_message_id": source_message_id or message.message_id,
         "caption": message.caption,
         "caption_entities": [entity.to_dict() for entity in (message.caption_entities or [])],
@@ -1228,7 +1265,7 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, orig
         media_group_id=message.media_group_id, state="intake",
         selected_profile_id=comment_profile_id,
         caption=message.caption,
-        caption_entities=entry["caption_entities"])
+        caption_entities=entry["caption_entities"], media_kind=media_kind)
     async with lock:
         application.bot_data["video_intake"].append(entry)
         application.bot_data["video_intake_generation"] += 1
@@ -1515,7 +1552,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("levels_editor", None)
             await query.edit_message_text(
                 "Welcome to AnyMedia!\n\n"
-                "Send or forward a video to get started. "
+                "Send or forward a video or audio file to get started. "
                 "Use /options to view bot commands and /monthly for Railway resource usage.")
         return
     if action == "option":
@@ -1777,11 +1814,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.edit_message_text("This request has expired.")
             return
         if action == "duration":
-            await query.edit_message_text("Duration: choose a level", reply_markup=video_keyboard(token, duration=True))
+            await query.edit_message_text("Duration: choose a level", reply_markup=(audio_keyboard if job.media_kind == "audio" else video_keyboard)(token, duration=True))
         else:
             try:
                 pid = int(parts[2])
             except (ValueError, IndexError):
+                return
+            if job.media_kind == "audio" and pid not in {-4, -5, -6}:
                 return
             if pid not in PROFILES and pid not in {CUSTOM_PROFILE_ID, -1, -4, -5, -6}:
                 return
@@ -1813,6 +1852,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         display_name = f"Compression Level: {6 - profile_id}"
         if profile_id in {-2, -3}:
             profile_id = DEFAULT_PROFILE_ID
+    if job.media_kind == "audio" and profile_id not in {-4, -5, -6}:
+        await query.answer("Choose an audio level.", show_alert=True)
+        return
     if profile_id in {-1, -4, -5, -6}:
         pass
     elif profile_id == CUSTOM_PROFILE_ID:
@@ -1924,7 +1966,9 @@ async def process_video(pending, profile, status_message,
                 stage = "encode"
                 multiple = len(USER_STORE.list_video_jobs(("queued", "waiting_selection", "processing"))) > 1
                 level_label = display_name or f"Compression Level: {6 - profile.profile_id}"
-                estimate_info = await probe_video(str(input_path), ffprobe_path=FFPROBE_PATH)
+                media_kind = pending[8] if len(pending) > 8 else "video"
+                if media_kind != "audio":
+                    await probe_video(str(input_path), ffprobe_path=FFPROBE_PATH)
                 status_text = "🗜 Encoding... " + level_label + _status_suffix(multiple=multiple)
                 if status_message:
                     try:
@@ -2187,6 +2231,8 @@ async def post_init(application: Application):
         if row["selected_profile_id"] is None:
             profile_id, include_audio, display_name = _default_profile_choice(
                 USER_STORE, row["chat_id"])
+            if row.get("media_kind") == "audio":
+                profile_id, include_audio, display_name = -4, True, "Opus"
         else:
             profile_id = row["selected_profile_id"]
             include_audio = bool(row["include_audio"])
@@ -2228,7 +2274,7 @@ async def post_init(application: Application):
                     size_text = _mb(row["file_size"]) if row.get("file_size") else "Unknown"
                     await status.edit_text(
                         f"{name_text}\nSize: {size_text}\nChoose the compression level:",
-                        reply_markup=video_keyboard(token))
+                        reply_markup=(audio_keyboard if row.get("media_kind") == "audio" else video_keyboard)(token))
                 else:
                     await status.edit_text(
                         _status_text("waiting", row["file_size"], len(same_owner_pending) > 1),
@@ -2237,7 +2283,7 @@ async def post_init(application: Application):
             except TelegramError:
                 logger.warning("Could not refresh a recovered queue status message.")
         job = VideoJob(
-            token=token, chat_id=row["chat_id"], user_id=row["user_id"],
+            token=token, media_kind=row.get("media_kind", "video"), chat_id=row["chat_id"], user_id=row["user_id"],
             file_id=row["file_id"], original_message=original,
             status_message=status, selection=selection,
             default_profile_id=profile_id, file_size=row["file_size"],
@@ -2316,7 +2362,7 @@ def main():
             await handle_callback(update, context)
     application.add_handler(CallbackQueryHandler(dispatch_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_admin_text))
-    application.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, receive_video))
+    application.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.Document.ALL, receive_video))
     logger.info("AnyMedia bot is starting.")
     # Telegram long polling makes outbound requests continuously. A 30-second
     # getUpdates wait remains comfortably below Railway's idle-sleep threshold.

@@ -86,6 +86,8 @@ class SettingsStore:
             self._connection.execute("ALTER TABLE video_jobs ADD COLUMN cut_start REAL")
         if "cut_end" not in video_job_columns:
             self._connection.execute("ALTER TABLE video_jobs ADD COLUMN cut_end REAL")
+        if "media_kind" not in video_job_columns:
+            self._connection.execute("ALTER TABLE video_jobs ADD COLUMN media_kind TEXT NOT NULL DEFAULT 'video'")
         if "caption_entities" not in video_job_columns:
             self._connection.execute("ALTER TABLE video_jobs ADD COLUMN caption_entities TEXT")
 
@@ -273,20 +275,20 @@ class SettingsStore:
                       status_message_id=None, state="queued",
                       selected_profile_id=None, include_audio=True,
                       display_name=None, menu_deadline=None,
-                      caption=None, caption_entities=None):
+                      caption=None, caption_entities=None, media_kind="video"):
         self._connection.execute("""
             INSERT INTO video_jobs (
                 token, chat_id, user_id, file_id, file_unique_id, file_size, file_name,
                 caption, caption_entities, original_message_id, media_group_id,
                 status_message_id, state, selected_profile_id, include_audio, display_name,
-                menu_deadline
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                menu_deadline, media_kind
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (token, int(chat_id), int(user_id), file_id, file_unique_id, file_size, file_name,
               caption, (json.dumps(caption_entities, separators=(",", ":"))
                         if caption_entities is not None else None),
               int(original_message_id), str(media_group_id) if media_group_id else None,
               status_message_id, state, selected_profile_id, int(bool(include_audio)),
-              display_name, menu_deadline))
+              display_name, menu_deadline, media_kind))
         self._connection.commit()
 
     def update_video_job(self, token, **fields):

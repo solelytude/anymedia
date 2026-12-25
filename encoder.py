@@ -352,9 +352,16 @@ async def media_stream_sizes(input_path, ffprobe_path="ffprobe"):
 async def extract_audio(input_path, output_path, codec, bitrate, ffmpeg_path="ffmpeg", ffprobe_path="ffprobe", cut_start=None, cut_end=None):
     if codec not in {"opus", "aac"}:
         raise EncodingError("Unsupported audio codec.")
-    source = await probe_video(input_path, ffprobe_path)
-    if not source.has_audio:
+    metadata = await media_information(input_path, ffprobe_path)
+    if not any(stream.get("codec_type") == "audio" for stream in metadata["streams"]):
         raise EncodingError("The source has no audio stream.")
+    if cut_start is not None or cut_end is not None:
+        try:
+            duration = float(metadata["format"]["duration"])
+            if cut_start is None or cut_end is None or not 0 <= cut_start < cut_end <= duration + 0.05:
+                raise ValueError("Invalid range")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise EncodingError("Selected time range is outside the source audio duration.") from exc
     encoder = "libopus" if codec == "opus" else "aac"
     options = ["-vbr", "off", "-application", "audio"] if codec == "opus" else []
     cut = (["-ss", str(cut_start), "-t", str(cut_end - cut_start)]
