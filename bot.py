@@ -950,6 +950,17 @@ def parse_level_comment(text):
     return None
 
 
+def _is_audio_document(document):
+    if not document:
+        return False
+    mime = (document.mime_type or "").lower()
+    if mime.startswith("audio/"):
+        return True
+    return (mime in {"", "application/octet-stream"} and
+            Path(document.file_name or "").suffix.lower() in
+            {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma", ".aiff", ".alac"})
+
+
 def extract_video(message):
     if message.video:
         return (message.video.file_id, message.video.file_size, message.video.file_name,
@@ -960,7 +971,7 @@ def extract_video(message):
     if message.voice:
         return (message.voice.file_id, message.voice.file_size, "voice.ogg",
                 message.voice.file_unique_id)
-    if message.document and (message.document.mime_type or "").startswith(("video/", "audio/")):
+    if message.document and ((message.document.mime_type or "").startswith("video/") or _is_audio_document(message.document)):
         return (message.document.file_id, message.document.file_size, message.document.file_name,
                 message.document.file_unique_id)
     return None
@@ -1217,7 +1228,7 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, orig
         return
     file_id, file_size, file_name, file_unique_id = video_data
     media_kind = ("audio" if (message.audio or message.voice or
-                  (message.document and (message.document.mime_type or "").startswith("audio/")))
+                  _is_audio_document(message.document))
                   else "video")
     application = context.application
     token = uuid.uuid4().hex[:12]
@@ -2351,7 +2362,7 @@ def main():
             await handle_callback(update, context)
     application.add_handler(CallbackQueryHandler(dispatch_callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_admin_text))
-    application.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.Document.AUDIO, receive_video))
+    application.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO | filters.AUDIO | filters.VOICE | filters.Document.ALL, receive_video))
     logger.info("AnyMedia bot is starting.")
     # Telegram long polling makes outbound requests continuously. A 30-second
     # getUpdates wait remains comfortably below Railway's idle-sleep threshold.
