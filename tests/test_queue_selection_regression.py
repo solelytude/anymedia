@@ -71,7 +71,7 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
                 for button in row:
                     if ":audio:" in button.callback_data:
                         self.assertNotIn("kbps", button.text)
-                        self.assertIn(bot.PROFILES[pid].audio_codec, button.text)
+                        self.assertIn(bot.PROFILES[pid].audio_codec.lower(), button.text.lower())
         query = SimpleNamespace(data="leback", answer=AsyncMock(), edit_message_text=AsyncMock())
         update = SimpleNamespace(callback_query=query, effective_chat=SimpleNamespace(id=1),
                                  effective_user=SimpleNamespace(id=7))

@@ -229,20 +229,21 @@ def _resolve_profile(store, chat_id, profile_id):
         max_size = profile.target_kib_per_30_seconds
         resolution = str(saved.get("resolution", {426:"240", 640:"360", 854:"480", 960:"540", 1280:"720"}.get(profile.max_dimension, "360")))
         audio = int(saved.get("audio", profile.audio_bitrate_kbps))
+        audio_codec = str(saved.get("audio_codec", profile.audio_codec)).lower()
         preset = str(saved.get("preset", profile.preset))
         two_pass = str(saved.get("passes", "2" if profile.use_two_pass else "1")) == "2"
         bitrate_value = str(saved.get("bitrate", "auto"))
         video_bitrate = None if bitrate_value == "auto" else int(bitrate_value)
         dimensions = {"240": 426, "360": 640, "480": 854, "540": 960, "720": 1280}
         if (codec not in {"x264", "x265"} or max_size < 100 or max_size > 10000
-                or resolution not in dimensions or audio not in {15, 20, 40, 48, 56, 58, 64}
+                or resolution not in dimensions or audio_codec not in {"opus", "aac"} or audio not in {15, 20, 40, 48, 56, 58, 64}
                 or preset not in {"fast", "medium", "slow", "slower", "placebo"}
                 or (video_bitrate is not None and video_bitrate not in {135, 180, 243, 315, 400, 500})):
             return profile
         return replace(profile, description=f"{resolution}p · {max_size} KiB/30s · {codec}",
                        max_dimension=dimensions[resolution], audio_bitrate_kbps=audio,
                        target_kib_per_30_seconds=max_size, use_two_pass=two_pass,
-                       video_codec=codec, video_bitrate_kbps=video_bitrate, preset=preset)
+                       video_codec=codec, video_bitrate_kbps=video_bitrate, preset=preset, audio_codec=audio_codec)
     except (TypeError, ValueError):
         return profile
 
@@ -607,6 +608,7 @@ def _base_level_config(profile_id):
     return {"codec": profile.video_codec,
             "bitrate": str(profile.video_bitrate_kbps or "auto"),
             "resolution": resolution, "audio": str(profile.audio_bitrate_kbps),
+            "audio_codec": profile.audio_codec,
             "preset": profile.preset, "passes": "2" if profile.use_two_pass else "1"}
 
 
@@ -625,8 +627,9 @@ def _level_editor_keyboard(token, config):
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates]]
     else:
         profile = PROFILES[config.get("_profile_id", DEFAULT_PROFILE_ID)]
-        codec = profile.audio_codec
-        rows = []
+        codec = config.get("audio_codec", profile.audio_codec).lower()
+        rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
+                 callback_data=f"le:{token}:audio_codec:{value}") for value in ("opus", "aac")]]
         for key, options in LEVEL_EDITOR_ROWS.items():
             if key == "bitrate" and profile.profile_id in {4, 5}:
                 options = [(v, label) for v, label in options if v != "135"]
@@ -635,7 +638,7 @@ def _level_editor_keyboard(token, config):
             if key == "audio":
                 rates = (15, 20, 40, 48, 56, 58, 64)
                 excluded = {58, 64} if profile.profile_id in {1, 2, 3} else {15}
-                options = [(str(rate), f"{codec} {rate}") for rate in rates if rate not in excluded]
+                options = [(str(rate), f"{codec.upper()} {rate}") for rate in rates if rate not in excluded]
             rows.append([InlineKeyboardButton(("✓ " if value == config[key] else "") + label,
                          callback_data=f"le:{token}:{key}:{value}") for value, label in options])
     rows.append([
@@ -1717,6 +1720,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     return
                 session["config"][key] = value
             else:
+                if key == "audio_codec":
+                    if value not in {"opus", "aac"}:
+                        return
+                    session["config"][key] = value
+                    await query.edit_message_reply_markup(
+                        reply_markup=_level_editor_keyboard(session["token"], session["config"]))
+                    return
                 if key not in LEVEL_EDITOR_ROWS or value not in dict(LEVEL_EDITOR_ROWS[key]):
                     return
                 pid = session["profile_id"]
