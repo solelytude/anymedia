@@ -616,16 +616,28 @@ def _level_editor_keyboard(token, config):
         rates = (15, 40, 56) if codec == "opus" else (56, 64)
         rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
                  callback_data=f"le:{token}:codec:{value}") for value in ("opus", "aac")]]
-        rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{rate} kbps",
+        rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates])
     elif config.get("_audio_codec"):
+        codec = config["_audio_codec"].lower()
         rates = (15, 25, 40, 56) if config["_audio_codec"] == "Opus" else (40, 48, 56, 64)
-        rows = [[InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{rate} kbps",
+        rows = [[InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates]]
     else:
-        rows = [[InlineKeyboardButton(("✓ " if value == config[key] else "") + label,
-                 callback_data=f"le:{token}:{key}:{value}") for value, label in options]
-                for key, options in LEVEL_EDITOR_ROWS.items()]
+        profile = PROFILES[config.get("_profile_id", DEFAULT_PROFILE_ID)]
+        codec = profile.audio_codec
+        rows = []
+        for key, options in LEVEL_EDITOR_ROWS.items():
+            if key == "bitrate" and profile.profile_id in {4, 5}:
+                options = [(v, label) for v, label in options if v != "135"]
+            if key == "bitrate" and profile.profile_id in {1, 2, 3}:
+                options = [(v, label) for v, label in options if v != "400"]
+            if key == "audio":
+                rates = (15, 20, 40, 48, 56, 58, 64)
+                excluded = {58, 64} if profile.profile_id in {1, 2, 3} else {15}
+                options = [(str(rate), f"{codec} {rate}") for rate in rates if rate not in excluded]
+            rows.append([InlineKeyboardButton(("✓ " if value == config[key] else "") + label,
+                         callback_data=f"le:{token}:{key}:{value}") for value, label in options])
     rows.append([
         InlineKeyboardButton("💾 Save Level", callback_data=f"les:{token}"),
         InlineKeyboardButton("⬅️ Back", callback_data="leback"),
@@ -857,6 +869,7 @@ async def handle_admin_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["cut_requests"].pop(chat_id, None)
         if not job.selection.done():
             job.selection.set_result((pid, True, name))
+            context.application.bot_data["video_queue"].put_nowait(job)
         await update.effective_message.reply_text("Cutted range queued.")
         return
     action = context.user_data.get("user_admin_action")
@@ -1179,9 +1192,10 @@ async def _flush_video_intake(application, generation):
                     selected_profile_id=auto_profile_id,
                     include_audio=auto_include_audio if auto_profile_id is not None else True,
                     display_name=auto_display_name)
-                # Enqueue every job immediately so the single worker preserves
-                # arrival order and waits on this job's selection future.
-                application.bot_data["video_queue"].put_nowait(job)
+                # Unselected menus are not queue entries. Only explicit choices
+                # (including preselected intake entries) may enter the worker.
+                if auto_profile_id is not None:
+                    application.bot_data["video_queue"].put_nowait(job)
                 queued = True
 
             except Exception:
@@ -1343,7 +1357,7 @@ async def video_queue_worker(application):
             if not row or row["state"] == "cancelled":
                 if job.status_message:
                     try:
-                        await job.status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
+                        await job.status_message.edit_text("❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id), reply_markup=None)
                     except TelegramError:
                         pass
                 store.delete_video_job(job.token)
@@ -1355,7 +1369,7 @@ async def video_queue_worker(application):
             if not row or row["state"] == "cancelled":
                 if job.status_message:
                     try:
-                        await job.status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
+                        await job.status_message.edit_text("❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id), reply_markup=None)
                     except TelegramError:
                         pass
                 store.delete_video_job(job.token)
@@ -1377,15 +1391,6 @@ async def video_queue_worker(application):
                 profile_id = DEFAULT_PROFILE_ID
                 profile = PROFILES[DEFAULT_PROFILE_ID]
                 display_name = _profile_display_name(profile_id)
-            if await _already_processing(application, job, profile, include_audio):
-                if job.status_message:
-                    try:
-                        await job.status_message.edit_text("Already processing or previously completed with this level.", reply_markup=None)
-                    except TelegramError:
-                        pass
-                pending_videos.pop(job.token, None)
-                store.delete_video_job(job.token)
-                continue
             pending_videos.pop(job.token, None)
             store.update_video_job(job.token, state="processing")
             task = asyncio.create_task(process_video(
@@ -1417,6 +1422,10 @@ async def video_queue_worker(application):
             queue.task_done()
 
 
+def _cancel_actions(source_id):
+    return f"/again_{source_id} · /delete_{source_id}"
+
+
 async def _cancel_video_job(application, chat_id, user_id, token):
     store = application.bot_data["store"]
     target = store.get_video_job(token)
@@ -1438,18 +1447,21 @@ async def _cancel_video_job(application, chat_id, user_id, token):
     if active and active.token == token and task and not task.done():
         task.cancel()
 
+    source_id = (store.retry_source(chat_id, target["original_message_id"], user_id)
+                 or target["original_message_id"])
     status_id = target.get("status_message_id")
     if status_id:
+        store.remember_retry_source(chat_id, status_id, source_id, user_id)
         try:
             await application.bot.edit_message_text(
-                chat_id=chat_id, message_id=status_id, text="❌ Cancelled\n/again",
+                chat_id=chat_id, message_id=status_id, text="❌ Cancelled\n" + _cancel_actions(source_id),
                 reply_markup=None)
             return True
         except TelegramError:
             pass
     try:
         await application.bot.send_message(
-            chat_id=chat_id, text="❌ Cancelled\n/again",
+            chat_id=chat_id, text="❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id),
             reply_parameters=ReplyParameters(message_id=target["original_message_id"]))
     except TelegramError:
         logger.exception("Could not post cancellation confirmation for job %s.", token)
@@ -1532,7 +1544,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer("Access denied.", show_alert=True)
         return
     parts = (query.data or "").split(":")
-    if len(parts) < 2:
+    if len(parts) < 2 and parts[0] != "leback":
         return
     action = parts[0]
     video_selection_action = action in {"enc", "use", "passthrough"}
@@ -1665,6 +1677,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                       "audio": str(_resolve_profile(store, chat_id, profile_id).audio_bitrate_kbps)}
         else:
             config = store.get_level_profile(chat_id, profile_id) or _base_level_config(profile_id)
+        if profile_id in PROFILES:
+            config = dict(config, _profile_id=profile_id)
         context.user_data["levels_editor"] = {
             "token": token, "profile_id": profile_id, "config": dict(config),
             "message_id": query.message.message_id,
@@ -1705,11 +1719,19 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 if key not in LEVEL_EDITOR_ROWS or value not in dict(LEVEL_EDITOR_ROWS[key]):
                     return
+                pid = session["profile_id"]
+                if key == "bitrate" and ((pid in {1, 2, 3} and value == "400") or
+                                          (pid in {4, 5} and value == "135")):
+                    return
+                if key == "audio" and ((pid in {1, 2, 3} and value in {"58", "64"}) or
+                                        (pid in {4, 5} and value == "15")):
+                    return
                 session["config"][key] = value
             await query.edit_message_reply_markup(
                 reply_markup=_level_editor_keyboard(session["token"], session["config"]))
             return
         saved_config = dict(session["config"])
+        saved_config.pop("_profile_id", None)
         if session["profile_id"] == -1:
             saved_config = {"audio_codec": saved_config["_audio_codec"],
                             "audio": saved_config["audio"]}
@@ -1865,17 +1887,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     selected_profile = _resolve_profile(store, chat_id, profile_id)
     if selected_profile and display_name == "Gif LQ":
         selected_profile = replace(selected_profile, use_two_pass=False)
-    if selected_profile and await _already_processing(context.application, job, selected_profile, include_audio):
-        store.update_video_job(token, state="cancelled")
-        if not job.selection.done():
-            job.selection.set_result((profile_id, include_audio, display_name))
-        pending_videos.pop(token, None)
-        await query.edit_message_text("Already processing or previously completed with this level.", reply_markup=None)
-        return
     store.update_video_job(token, state="queued", selected_profile_id=profile_id,
                            include_audio=include_audio, display_name=display_name)
     if not job.selection.done():
         job.selection.set_result((profile_id, include_audio, display_name))
+        context.application.bot_data["video_queue"].put_nowait(job)
     try:
         await query.answer()
     except TelegramError:
@@ -2179,7 +2195,7 @@ async def process_video(pending, profile, status_message,
         except asyncio.CancelledError:
             if status_message:
                 try:
-                    await status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
+                    await status_message.edit_text("❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id), reply_markup=None)
                 except TelegramError:
                     pass
             raise

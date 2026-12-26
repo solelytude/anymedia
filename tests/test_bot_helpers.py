@@ -296,18 +296,18 @@ class NewMediaMenuTests(unittest.TestCase):
         for codec, rates in [("Opus", [15, 25, 40, 56]), ("AAC", [40, 48, 56, 64])]:
             keyboard = _level_editor_keyboard("abc", {"_audio_codec": codec, "audio": str(rates[0])})
             self.assertEqual(len(keyboard.inline_keyboard[0]), 4)
-            self.assertTrue(all(f"{rate} kbps" in button.text
+            self.assertTrue(all(f"{codec.lower()} {rate}" in button.text
                                 for rate, button in zip(rates, keyboard.inline_keyboard[0])))
         passthrough = _level_editor_keyboard(
             "abc", {"_passthrough": True, "_audio_codec": "opus", "audio": "15"})
         self.assertEqual([button.text for button in passthrough.inline_keyboard[0]],
                          ["✓ OPUS", "AAC"])
         self.assertEqual([button.text for button in passthrough.inline_keyboard[1]],
-                         ["✓ 15 kbps", "40 kbps", "56 kbps"])
+                         ["✓ opus 15", "opus 40", "opus 56"])
         aac = _level_editor_keyboard(
             "abc", {"_passthrough": True, "_audio_codec": "aac", "audio": "56"})
         self.assertEqual([button.text for button in aac.inline_keyboard[1]],
-                         ["✓ 56 kbps", "64 kbps"])
+                         ["✓ aac 56", "aac 64"])
         labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
         self.assertEqual(labels[-2:], ["Help", "❌ Close"])
         self.assertNotIn("Default Compression", labels)
