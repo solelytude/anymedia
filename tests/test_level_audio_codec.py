@@ -31,5 +31,6 @@ class LevelAudioCodecTests(unittest.TestCase):
             store.save_level_profile(123, 4, config)
             self.assertEqual(_resolve_profile(store, 123, 4).audio_codec, "opus")
             config["audio_codec"] = "aac"
+            config["audio"] = "64"
             store.save_level_profile(123, 4, config)
             self.assertEqual(_resolve_profile(store, 123, 4).audio_codec, "aac")
