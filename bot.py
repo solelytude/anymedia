@@ -1454,7 +1454,7 @@ async def _cancel_video_job(application, chat_id, user_id, token):
         store.remember_retry_source(chat_id, status_id, source_id, user_id)
         try:
             await application.bot.edit_message_text(
-                chat_id=chat_id, message_id=status_id, text="❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id),
+                chat_id=chat_id, message_id=status_id, text="❌ Cancelled\n" + _cancel_actions(source_id),
                 reply_markup=None)
             return True
         except TelegramError:
