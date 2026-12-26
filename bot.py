@@ -616,16 +616,28 @@ def _level_editor_keyboard(token, config):
         rates = (15, 40, 56) if codec == "opus" else (56, 64)
         rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
                  callback_data=f"le:{token}:codec:{value}") for value in ("opus", "aac")]]
-        rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{rate} kbps",
+        rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates])
     elif config.get("_audio_codec"):
+        codec = config["_audio_codec"].lower()
         rates = (15, 25, 40, 56) if config["_audio_codec"] == "Opus" else (40, 48, 56, 64)
-        rows = [[InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{rate} kbps",
+        rows = [[InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates]]
     else:
-        rows = [[InlineKeyboardButton(("✓ " if value == config[key] else "") + label,
-                 callback_data=f"le:{token}:{key}:{value}") for value, label in options]
-                for key, options in LEVEL_EDITOR_ROWS.items()]
+        profile = PROFILES[config["_profile_id"]]
+        codec = profile.audio_codec
+        rows = []
+        for key, options in LEVEL_EDITOR_ROWS.items():
+            if key == "bitrate" and profile.profile_id in {4, 5}:
+                options = [(v, label) for v, label in options if v != "135"]
+            if key == "bitrate" and profile.profile_id in {1, 2, 3}:
+                options = [(v, label) for v, label in options if v != "400"]
+            if key == "audio":
+                rates = (15, 20, 40, 48, 56, 58, 64)
+                excluded = {58, 64} if profile.profile_id in {1, 2, 3} else {15}
+                options = [(str(rate), f"{codec} {rate}") for rate in rates if rate not in excluded]
+            rows.append([InlineKeyboardButton(("✓ " if value == config[key] else "") + label,
+                         callback_data=f"le:{token}:{key}:{value}") for value, label in options])
     rows.append([
         InlineKeyboardButton("💾 Save Level", callback_data=f"les:{token}"),
         InlineKeyboardButton("⬅️ Back", callback_data="leback"),
@@ -1665,6 +1677,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                       "audio": str(_resolve_profile(store, chat_id, profile_id).audio_bitrate_kbps)}
         else:
             config = store.get_level_profile(chat_id, profile_id) or _base_level_config(profile_id)
+        if profile_id in PROFILES:
+            config = dict(config, _profile_id=profile_id)
         context.user_data["levels_editor"] = {
             "token": token, "profile_id": profile_id, "config": dict(config),
             "message_id": query.message.message_id,
@@ -1705,11 +1719,19 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 if key not in LEVEL_EDITOR_ROWS or value not in dict(LEVEL_EDITOR_ROWS[key]):
                     return
+                pid = session["profile_id"]
+                if key == "bitrate" and ((pid in {1, 2, 3} and value == "400") or
+                                          (pid in {4, 5} and value == "135")):
+                    return
+                if key == "audio" and ((pid in {1, 2, 3} and value in {"58", "64"}) or
+                                        (pid in {4, 5} and value == "15")):
+                    return
                 session["config"][key] = value
             await query.edit_message_reply_markup(
                 reply_markup=_level_editor_keyboard(session["token"], session["config"]))
             return
         saved_config = dict(session["config"])
+        saved_config.pop("_profile_id", None)
         if session["profile_id"] == -1:
             saved_config = {"audio_codec": saved_config["_audio_codec"],
                             "audio": saved_config["audio"]}
