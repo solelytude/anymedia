@@ -47,7 +47,7 @@ class ForwardCommentLevelTests(unittest.TestCase):
         self.assertEqual(len(keyboard.inline_keyboard), 7)
         self.assertEqual(
             [len(row) for row in keyboard.inline_keyboard],
-            [2, 4, 5, 2, 5, 2, 2],
+            [2, 5, 6, 3, 5, 2, 2],
         )
         self.assertEqual(
             [button.text for button in keyboard.inline_keyboard[-1]],
@@ -171,13 +171,13 @@ class CustomProfileResolutionTests(unittest.TestCase):
         from bot import CUSTOM_LEVEL_DEFAULTS
         self.assertEqual(CUSTOM_LEVEL_DEFAULTS, {
             "codec": "x265", "bitrate": "135", "resolution": "360",
-            "audio": "20", "preset": "medium", "passes": "1",
+            "audio": "25", "preset": "medium", "passes": "1",
         })
         profile = _resolve_profile(None, 123, 0)
         self.assertEqual(profile.video_codec, "x265")
         self.assertEqual(profile.video_bitrate_kbps, 135)
         self.assertEqual(profile.max_dimension, 640)
-        self.assertEqual(profile.audio_bitrate_kbps, 20)
+        self.assertEqual(profile.audio_bitrate_kbps, 25)
         self.assertEqual(profile.preset, "medium")
         self.assertFalse(profile.use_two_pass)
 
@@ -211,7 +211,7 @@ class CustomProfileResolutionTests(unittest.TestCase):
     def test_custom_bitrate_labels_keep_original_names_but_values_are_reduced(self):
         options = dict(CUSTOM_LEVEL_ROWS["bitrate"][1])
         self.assertEqual(options, {
-            "135": "~150kbps", "180": "~200kbps",
+            "100": "~100kbps", "135": "~150kbps", "180": "~200kbps",
             "243": "~270kbps", "315": "~350kbps",
         })
         self.assertEqual(_custom_row_text("bitrate", {"bitrate": "243"}), "~270kbps")

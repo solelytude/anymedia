@@ -133,17 +133,17 @@ async def _deny_access(update):
 
 CUSTOM_LEVEL_ROWS = {
     "codec": ("", [("x264", "x264"), ("x265", "x265")]),
-    "bitrate": ("", [("135", "~150kbps"), ("180", "~200kbps"), ("243", "~270kbps"), ("315", "~350kbps")]),
-    "resolution": ("", [("240", "240p"), ("360", "360p"), ("480", "480p"), ("540", "540p"), ("720", "720p")]),
-    "audio": ("", [("20", "opus 20kbps"), ("40", "opus 40kbps")]),
+    "bitrate": ("", [("100", "~100kbps"), ("135", "~150kbps"), ("180", "~200kbps"), ("243", "~270kbps"), ("315", "~350kbps")]),
+    "resolution": ("", [("180", "180p"), ("240", "240p"), ("360", "360p"), ("480", "480p"), ("540", "540p"), ("720", "720p")]),
+    "audio": ("", [("15", "opus 15"), ("25", "opus 25"), ("40", "opus 40")]),
     "preset": ("", [("fast", "Fast"), ("medium", "Medium"), ("slow", "Slow"), ("slower", "Slower"), ("placebo", "Placebo")]),
     "passes": ("", [("1", "1-Pass"), ("2", "2-Pass")]),
 }
 CUSTOM_LEVEL_DEFAULTS = {
     "codec": "x265", "bitrate": "135", "resolution": "360",
-    "audio": "20", "preset": "medium", "passes": "1",
+    "audio": "25", "preset": "medium", "passes": "1",
 }
-CUSTOM_DIMENSIONS = {"240": 426, "360": 640, "480": 854, "540": 960, "720": 1280}
+CUSTOM_DIMENSIONS = {"180": 320, "240": 426, "360": 640, "480": 854, "540": 960, "720": 1280}
 
 
 def _profile_display_name(profile_id):
@@ -207,7 +207,7 @@ def _resolve_profile(store, chat_id, profile_id):
             use_two_pass = bool(config.get("two_pass", False))
             if resolution not in CUSTOM_DIMENSIONS or codec not in {"x264", "x265"}:
                 return None
-            if bitrate not in {135, 180, 243, 315} or audio not in {20, 40}:
+            if bitrate not in {100, 135, 180, 243, 315} or audio not in {15, 20, 25, 40}:
                 return None
             if preset not in {"fast", "medium", "slow", "slower", "placebo"}:
                 return None
