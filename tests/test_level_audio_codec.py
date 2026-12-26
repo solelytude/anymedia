@@ -18,8 +18,7 @@ class LevelAudioCodecTests(unittest.TestCase):
                 self.assertTrue(audio)
                 for b in audio:
                     rate = b.callback_data.rsplit(":", 1)[-1]
-                    expected = codec.lower() if rate == "56" else (
-                        "opus" if rate in {"15", "20", "40"} else "aac")
+                    expected = "opus" if rate in {"15", "25", "40", "56"} else "aac"
                     self.assertEqual(b.text.removeprefix("✓ "), f"{expected} {rate}")
                 self.assertTrue(any(b.callback_data == "le:abc:audio_codec:" + codec.lower()
                                     for row in rows for b in row))
@@ -32,5 +31,6 @@ class LevelAudioCodecTests(unittest.TestCase):
             store.save_level_profile(123, 4, config)
             self.assertEqual(_resolve_profile(store, 123, 4).audio_codec, "opus")
             config["audio_codec"] = "aac"
+            config["audio"] = "64"
             store.save_level_profile(123, 4, config)
             self.assertEqual(_resolve_profile(store, 123, 4).audio_codec, "aac")

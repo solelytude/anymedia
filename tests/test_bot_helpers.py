@@ -107,7 +107,7 @@ class CustomProfileResolutionTests(unittest.TestCase):
         self.assertEqual([PROFILES[i].target_kib_per_30_seconds for i in range(1, 6)],
                          [560, 800, 863, 1230, 1790])
         self.assertEqual([PROFILES[i].audio_bitrate_kbps for i in range(1, 6)],
-                         [15, 15, 48, 58, 58])
+                         [15, 15, 48, 56, 56])
         self.assertEqual(
             [_approx_video_bitrate_kbps(PROFILES[i]) for i in range(1, 6)],
             [120, 160, 140, 240, 270],
@@ -293,9 +293,9 @@ if __name__ == "__main__":
 
 class NewMediaMenuTests(unittest.TestCase):
     def test_audio_editor_and_storage_order(self):
-        for codec, rates in [("Opus", [15, 25, 40, 56]), ("AAC", [40, 48, 56, 64])]:
+        for codec, rates in [("Opus", [15, 25, 40, 56]), ("AAC", [48, 64])]:
             keyboard = _level_editor_keyboard("abc", {"_audio_codec": codec, "audio": str(rates[0])})
-            self.assertEqual(len(keyboard.inline_keyboard[0]), 4)
+            self.assertEqual(len(keyboard.inline_keyboard[0]), len(rates))
             self.assertTrue(all(f"{codec.lower()} {rate}" in button.text
                                 for rate, button in zip(rates, keyboard.inline_keyboard[0])))
         passthrough = _level_editor_keyboard(
@@ -303,11 +303,11 @@ class NewMediaMenuTests(unittest.TestCase):
         self.assertEqual([button.text for button in passthrough.inline_keyboard[0]],
                          ["✓ OPUS", "AAC"])
         self.assertEqual([button.text for button in passthrough.inline_keyboard[1]],
-                         ["✓ opus 15", "opus 40", "opus 56"])
+                         ["✓ opus 15", "opus 25", "opus 40", "opus 56"])
         aac = _level_editor_keyboard(
-            "abc", {"_passthrough": True, "_audio_codec": "aac", "audio": "56"})
+            "abc", {"_passthrough": True, "_audio_codec": "aac", "audio": "48"})
         self.assertEqual([button.text for button in aac.inline_keyboard[1]],
-                         ["✓ aac 56", "aac 64"])
+                         ["✓ aac 48", "aac 64"])
         labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
         self.assertEqual(labels[-2:], ["Help", "❌ Close"])
         self.assertNotIn("Default Compression", labels)

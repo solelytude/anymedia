@@ -172,15 +172,18 @@ def _resolve_profile(store, chat_id, profile_id):
     if profile_id in {-4, -5, -6}:
         name = {-4: "Opus", -5: "AAC", -6: "MediaInfo"}[profile_id]
         saved = store.get_level_profile(chat_id, profile_id) if store else None
-        allowed = {-4: {15, 25, 40, 56}, -5: {40, 48, 56, 64}, -6: {0}}[profile_id]
+        allowed = {-4: {15, 25, 40, 56}, -5: {48, 64}, -6: {0}}[profile_id]
         default = {-4: 15, -5: 48, -6: 0}[profile_id]
         try:
             rate = int((saved or {}).get("audio", default))
         except (ValueError, TypeError):
             rate = default
+        if profile_id == -4 and rate == 20:
+            rate = 25
         if rate not in allowed:
             rate = default
-        return EncodingProfile(profile_id, name, name, 0, rate, 0, False)
+        return EncodingProfile(profile_id, name, name, 0, rate, 0, False,
+                               audio_codec="aac" if profile_id == -5 else "opus")
     if profile_id == -1:
         saved = store.get_level_profile(chat_id, -1) if store else None
         codec = str((saved or {}).get("audio_codec", "opus")).lower()
@@ -188,7 +191,11 @@ def _resolve_profile(store, chat_id, profile_id):
             rate = int((saved or {}).get("audio", 15))
         except (TypeError, ValueError):
             rate = 15
-        allowed = {"opus": {15, 40, 56}, "aac": {56, 64}}
+        if codec == "opus" and rate == 20:
+            rate = 25
+        if codec == "aac" and rate in {56, 58}:
+            codec, rate = "opus", 56
+        allowed = {"opus": {15, 25, 40, 56}, "aac": {48, 64}}
         if codec not in allowed or rate not in allowed[codec]:
             codec, rate = "opus", 15
         return EncodingProfile(-1, "Passthrough", f"Video copy · {codec.upper()} {rate} kbps",
@@ -203,11 +210,13 @@ def _resolve_profile(store, chat_id, profile_id):
             bitrate = int(config["bitrate"])
             bitrate = {150: 135, 200: 180, 270: 243, 350: 315}.get(bitrate, bitrate)
             audio = int(config["audio"])
+            if audio == 20:
+                audio = 25
             preset = str(config["preset"])
             use_two_pass = bool(config.get("two_pass", False))
             if resolution not in CUSTOM_DIMENSIONS or codec not in {"x264", "x265"}:
                 return None
-            if bitrate not in {100, 135, 180, 243, 315} or audio not in {15, 20, 25, 40}:
+            if bitrate not in {100, 135, 180, 243, 315} or audio not in {15, 25, 40}:
                 return None
             if preset not in {"fast", "medium", "slow", "slower", "placebo"}:
                 return None
@@ -230,13 +239,14 @@ def _resolve_profile(store, chat_id, profile_id):
         resolution = str(saved.get("resolution", {426:"240", 640:"360", 854:"480", 960:"540", 1280:"720"}.get(profile.max_dimension, "360")))
         audio = int(saved.get("audio", profile.audio_bitrate_kbps))
         audio_codec = str(saved.get("audio_codec", profile.audio_codec)).lower()
+        audio_codec, audio = _normalize_level_audio(audio_codec, audio)
         preset = str(saved.get("preset", profile.preset))
         two_pass = str(saved.get("passes", "2" if profile.use_two_pass else "1")) == "2"
         bitrate_value = str(saved.get("bitrate", "auto"))
         video_bitrate = None if bitrate_value == "auto" else int(bitrate_value)
         dimensions = {"240": 426, "360": 640, "480": 854, "540": 960, "720": 1280}
         if (codec not in {"x264", "x265"} or max_size < 100 or max_size > 10000
-                or resolution not in dimensions or audio_codec not in {"opus", "aac"} or audio not in {15, 20, 40, 48, 56, 58, 64}
+                or resolution not in dimensions or audio_codec not in {"opus", "aac"} or (audio_codec, audio) not in LEVEL_AUDIO_OPTIONS
                 or preset not in {"fast", "medium", "slow", "slower", "placebo"}
                 or (video_bitrate is not None and video_bitrate not in {135, 180, 243, 315, 400, 500})):
             return profile
@@ -596,7 +606,7 @@ LEVEL_EDITOR_ROWS = {
                 ("243", "243 kbps"), ("315", "315 kbps"), ("400", "400 kbps")],
     "resolution": [("240", "240p"), ("360", "360p"), ("480", "480p"),
                    ("540", "540p"), ("720", "720p")],
-    "audio": [(str(v), str(v) + " kbps") for v in (15, 20, 40, 48, 56, 58, 64)],
+    "audio": [(str(v), str(v) + " kbps") for v in (15, 25, 40, 48, 56, 64)],
     "preset": [(v, v.title()) for v in ("fast", "medium", "slow", "slower", "placebo")],
     "passes": [("1", "1-Pass"), ("2", "2-Pass")],
 }
@@ -613,28 +623,44 @@ def _base_level_config(profile_id):
 
 
 # Audio buttons select the codec and bitrate together.
+LEVEL_AUDIO_OPTIONS = {("opus", 15), ("opus", 25), ("opus", 40), ("aac", 48),
+                       ("opus", 56), ("aac", 64)}
 LEVEL_AUDIO_CODECS = {
-    "15": "opus", "20": "opus", "40": "opus", "48": "aac",
-    "56": "opus", "58": "aac", "64": "aac",
+    "15": "opus", "25": "opus", "40": "opus", "48": "aac",
+    "56": "opus", "64": "aac",
 }
 
 
+def _normalize_level_audio(codec, rate):
+    # Migrate legacy saved choices without discarding the other level settings.
+    if codec == "aac" and rate == 58:
+        return "opus", 56
+    if codec == "opus" and rate == 20:
+        return "opus", 25
+    if codec == "aac" and rate == 56:
+        return "opus", 56
+    if codec == "opus" and rate == 48:
+        return "aac", 48
+    if codec == "aac" and rate == 40:
+        return "opus", 40
+    return codec, rate
+
+
 def _level_audio_codec(rate, current_codec):
-    # 56 kbps is available for both codecs; retain the selected codec.
-    return current_codec if rate == "56" else LEVEL_AUDIO_CODECS[rate]
+    return LEVEL_AUDIO_CODECS[rate]
 
 
 def _level_editor_keyboard(token, config):
     if config.get("_passthrough"):
         codec = config.get("_audio_codec", "opus")
-        rates = (15, 40, 56) if codec == "opus" else (56, 64)
+        rates = (15, 25, 40, 56) if codec == "opus" else (48, 64)
         rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
                  callback_data=f"le:{token}:codec:{value}") for value in ("opus", "aac")]]
         rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates])
     elif config.get("_audio_codec"):
         codec = config["_audio_codec"].lower()
-        rates = (15, 25, 40, 56) if config["_audio_codec"] == "Opus" else (40, 48, 56, 64)
+        rates = (15, 25, 40, 56) if codec == "opus" else (48, 64)
         rows = [[InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates]]
     else:
@@ -648,9 +674,8 @@ def _level_editor_keyboard(token, config):
             if key == "bitrate" and profile.profile_id in {1, 2, 3}:
                 options = [(v, label) for v, label in options if v != "400"]
             if key == "audio":
-                rates = (15, 20, 40, 48, 56, 58, 64)
-                excluded = {58, 64} if profile.profile_id in {1, 2, 3} else {15}
-                options = [(str(rate), f"{_level_audio_codec(str(rate), codec)} {rate}") for rate in rates if rate not in excluded]
+                rates = (15, 25, 40, 48, 56, 64)
+                options = [(str(rate), f"{_level_audio_codec(str(rate), codec)} {rate}") for rate in rates]
             rows.append([InlineKeyboardButton(("✓ " if value == config[key] else "") + label,
                          callback_data=f"le:{token}:{key}:{value}") for value, label in options])
     rows.append([
@@ -1684,7 +1709,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             saved = store.get_level_profile(chat_id, -1) or {}
             codec = str(saved.get("audio_codec", "opus")).lower()
             rate = str(saved.get("audio", "15"))
-            if codec not in {"opus", "aac"} or rate not in ({"15", "40", "56"} if codec == "opus" else {"56", "64"}):
+            if codec == "opus" and rate == "20":
+                rate = "25"
+            if codec == "aac" and rate in {"56", "58"}:
+                codec, rate = "opus", "56"
+            if codec not in {"opus", "aac"} or rate not in ({"15", "25", "40", "56"} if codec == "opus" else {"48", "64"}):
                 codec, rate = "opus", "15"
             config = {"_passthrough": True, "_audio_codec": codec, "audio": rate}
         elif profile_id in {-4, -5}:
@@ -1716,18 +1745,18 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 config = session["config"]
                 if key == "codec" and value in {"opus", "aac"}:
                     config["_audio_codec"] = value
-                    allowed = {"15", "40", "56"} if value == "opus" else {"56", "64"}
+                    allowed = {"15", "25", "40", "56"} if value == "opus" else {"48", "64"}
                     if config["audio"] not in allowed:
                         config["audio"] = "15" if value == "opus" else "56"
                 elif key == "audio":
-                    allowed = {"15", "40", "56"} if config["_audio_codec"] == "opus" else {"56", "64"}
+                    allowed = {"15", "25", "40", "56"} if config["_audio_codec"] == "opus" else {"48", "64"}
                     if value not in allowed:
                         return
                     config["audio"] = value
                 else:
                     return
             elif session["profile_id"] in {-4, -5}:
-                rates = {15, 25, 40, 56} if session["profile_id"] == -4 else {40, 48, 56, 64}
+                rates = {15, 25, 40, 56} if session["profile_id"] == -4 else {48, 64}
                 if key != "audio" or value not in {str(rate) for rate in rates}:
                     return
                 session["config"][key] = value
@@ -1736,7 +1765,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if value not in {"opus", "aac"}:
                         return
                     session["config"][key] = value
-                    if session["config"]["audio"] != "56" and LEVEL_AUDIO_CODECS.get(session["config"]["audio"]) != value:
+                    if LEVEL_AUDIO_CODECS.get(session["config"]["audio"]) != value:
                         session["config"]["audio"] = "40" if value == "opus" else "48"
                     await query.edit_message_reply_markup(
                         reply_markup=_level_editor_keyboard(session["token"], session["config"]))
@@ -1747,9 +1776,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if key == "bitrate" and ((pid in {1, 2, 3} and value == "400") or
                                           (pid in {4, 5} and value == "135")):
                     return
-                if key == "audio" and ((pid in {1, 2, 3} and value in {"58", "64"}) or
-                                        (pid in {4, 5} and value == "15")):
-                    return
+                
                 session["config"][key] = value
                 if key == "audio":
                     session["config"]["audio_codec"] = _level_audio_codec(value, session["config"].get("audio_codec", "opus").lower())

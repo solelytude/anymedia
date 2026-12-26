@@ -37,7 +37,7 @@ class ProfileConfigurationTests(unittest.TestCase):
                           PROFILE_4.max_dimension, PROFILE_5.max_dimension],
                          [426, 640, 640, 854])
         self.assertLess(PROFILE_1.target_kib_per_30_seconds, PROFILE_2.target_kib_per_30_seconds)
-        self.assertEqual([p.audio_bitrate_kbps for p in PROFILES.values()], [15, 15, 48, 58, 58])
+        self.assertEqual([p.audio_bitrate_kbps for p in PROFILES.values()], [15, 15, 48, 56, 56])
 
 
 class BitratePlanningTests(unittest.TestCase):

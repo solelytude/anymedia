@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
-DEFAULT_AUDIO_BITRATE_KBPS = 20
+DEFAULT_AUDIO_BITRATE_KBPS = 25
 DEFAULT_TARGET_KIB_PER_30_SECONDS = 800
 MAX_OUTPUT_BYTES = 48 * 1024 * 1024
 MIN_VIDEO_BITRATE_BPS = 45_000

@@ -18,7 +18,7 @@ class CustomOptionsTests(unittest.TestCase):
                 profile = _resolve_profile(store, 1, 0)
                 self.assertEqual(profile.video_bitrate_kbps, 100)
                 self.assertEqual(profile.max_dimension, 320)
-                self.assertEqual(profile.audio_bitrate_kbps, int(audio))
+                self.assertEqual(profile.audio_bitrate_kbps, 25 if audio == "20" else int(audio))
             store.close()
         keyboard = _custom_editor_keyboard("abc", dict(CUSTOM_LEVEL_DEFAULTS))
         self.assertEqual([x.callback_data for x in keyboard.inline_keyboard[3]],
