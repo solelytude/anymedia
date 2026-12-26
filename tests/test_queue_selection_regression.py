@@ -63,17 +63,16 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
             callbacks = [b.callback_data for row in rows for b in row]
             self.assertEqual("le:abc:bitrate:400" in callbacks, pid in {4, 5})
             self.assertEqual("le:abc:bitrate:135" in callbacks, pid in {1, 2, 3})
-            self.assertEqual("le:abc:audio:15" in callbacks, pid in {1, 2, 3})
-            self.assertEqual("le:abc:audio:58" in callbacks, pid in {4, 5})
-            self.assertEqual("le:abc:audio:64" in callbacks, pid in {4, 5})
+            self.assertIn("le:abc:audio:15", callbacks)
+            self.assertNotIn("le:abc:audio:58", callbacks)
+            self.assertIn("le:abc:audio:64", callbacks)
             self.assertEqual(rows[-1][-1].callback_data, "leback")
             for row in rows:
                 for button in row:
                     if ":audio:" in button.callback_data:
                         self.assertNotIn("kbps", button.text)
                         rate = button.callback_data.rsplit(":", 1)[-1]
-                        expected = (bot.PROFILES[pid].audio_codec.lower() if rate == "56"
-                                    else "opus" if rate in {"15", "20", "40"} else "aac")
+                        expected = "opus" if rate in {"15", "25", "40", "56"} else "aac"
                         self.assertEqual(button.text.removeprefix("✓ "), f"{expected} {rate}")
         query = SimpleNamespace(data="leback", answer=AsyncMock(), edit_message_text=AsyncMock())
         update = SimpleNamespace(callback_query=query, effective_chat=SimpleNamespace(id=1),
