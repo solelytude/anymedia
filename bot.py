@@ -622,7 +622,7 @@ def _base_level_config(profile_id):
 
 # Audio buttons select the codec and bitrate together.
 LEVEL_AUDIO_OPTIONS = {("opus", 15), ("opus", 25), ("opus", 40), ("aac", 48),
-                       ("aac", 56), ("opus", 56), ("aac", 64)}
+                       ("opus", 56), ("aac", 64)}
 LEVEL_AUDIO_CODECS = {
     "15": "opus", "25": "opus", "40": "opus", "48": "aac",
     "56": "opus", "64": "aac",
@@ -643,14 +643,13 @@ def _normalize_level_audio(codec, rate):
 
 
 def _level_audio_codec(rate, current_codec):
-    # 56 kbps is available for both codecs; retain the selected codec.
-    return current_codec if rate == "56" else LEVEL_AUDIO_CODECS[rate]
+    return LEVEL_AUDIO_CODECS[rate]
 
 
 def _level_editor_keyboard(token, config):
     if config.get("_passthrough"):
         codec = config.get("_audio_codec", "opus")
-        rates = (15, 25, 40, 56) if codec == "opus" else (48, 56, 64)
+        rates = (15, 25, 40, 56) if codec == "opus" else (48, 64)
         rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
                  callback_data=f"le:{token}:codec:{value}") for value in ("opus", "aac")]]
         rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
@@ -1710,7 +1709,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 rate = "25"
             if codec == "aac" and rate == "58":
                 codec, rate = "opus", "56"
-            if codec not in {"opus", "aac"} or rate not in ({"15", "25", "40", "56"} if codec == "opus" else {"48", "56", "64"}):
+            if codec not in {"opus", "aac"} or rate not in ({"15", "25", "40", "56"} if codec == "opus" else {"48", "64"}):
                 codec, rate = "opus", "15"
             config = {"_passthrough": True, "_audio_codec": codec, "audio": rate}
         elif profile_id in {-4, -5}:
@@ -1742,11 +1741,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 config = session["config"]
                 if key == "codec" and value in {"opus", "aac"}:
                     config["_audio_codec"] = value
-                    allowed = {"15", "25", "40", "56"} if value == "opus" else {"48", "56", "64"}
+                    allowed = {"15", "25", "40", "56"} if value == "opus" else {"48", "64"}
                     if config["audio"] not in allowed:
                         config["audio"] = "15" if value == "opus" else "56"
                 elif key == "audio":
-                    allowed = {"15", "25", "40", "56"} if config["_audio_codec"] == "opus" else {"48", "56", "64"}
+                    allowed = {"15", "25", "40", "56"} if config["_audio_codec"] == "opus" else {"48", "64"}
                     if value not in allowed:
                         return
                     config["audio"] = value
@@ -1762,7 +1761,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if value not in {"opus", "aac"}:
                         return
                     session["config"][key] = value
-                    if session["config"]["audio"] != "56" and LEVEL_AUDIO_CODECS.get(session["config"]["audio"]) != value:
+                    if LEVEL_AUDIO_CODECS.get(session["config"]["audio"]) != value:
                         session["config"]["audio"] = "40" if value == "opus" else "48"
                     await query.edit_message_reply_markup(
                         reply_markup=_level_editor_keyboard(session["token"], session["config"]))
