@@ -16,8 +16,11 @@ class LevelAudioCodecTests(unittest.TestCase):
                 audio = [b for row in rows for b in row
                          if ":audio:" in b.callback_data]
                 self.assertTrue(audio)
-                self.assertTrue(all(b.text.removeprefix("✓ ").startswith(codec + " ")
-                                    for b in audio))
+                for b in audio:
+                    rate = b.callback_data.rsplit(":", 1)[-1]
+                    expected = codec.lower() if rate == "56" else (
+                        "opus" if rate in {"15", "20", "40"} else "aac")
+                    self.assertEqual(b.text.removeprefix("✓ "), f"{expected} {rate}")
                 self.assertTrue(any(b.callback_data == "le:abc:audio_codec:" + codec.lower()
                                     for row in rows for b in row))
 
