@@ -857,6 +857,7 @@ async def handle_admin_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["cut_requests"].pop(chat_id, None)
         if not job.selection.done():
             job.selection.set_result((pid, True, name))
+            context.application.bot_data["video_queue"].put_nowait(job)
         await update.effective_message.reply_text("Cutted range queued.")
         return
     action = context.user_data.get("user_admin_action")
@@ -1179,9 +1180,10 @@ async def _flush_video_intake(application, generation):
                     selected_profile_id=auto_profile_id,
                     include_audio=auto_include_audio if auto_profile_id is not None else True,
                     display_name=auto_display_name)
-                # Enqueue every job immediately so the single worker preserves
-                # arrival order and waits on this job's selection future.
-                application.bot_data["video_queue"].put_nowait(job)
+                # Unselected menus are not queue entries. Only explicit choices
+                # (including preselected intake entries) may enter the worker.
+                if auto_profile_id is not None:
+                    application.bot_data["video_queue"].put_nowait(job)
                 queued = True
 
             except Exception:
@@ -1343,7 +1345,7 @@ async def video_queue_worker(application):
             if not row or row["state"] == "cancelled":
                 if job.status_message:
                     try:
-                        await job.status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
+                        await job.status_message.edit_text("❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id), reply_markup=None)
                     except TelegramError:
                         pass
                 store.delete_video_job(job.token)
@@ -1355,7 +1357,7 @@ async def video_queue_worker(application):
             if not row or row["state"] == "cancelled":
                 if job.status_message:
                     try:
-                        await job.status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
+                        await job.status_message.edit_text("❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id), reply_markup=None)
                     except TelegramError:
                         pass
                 store.delete_video_job(job.token)
@@ -1377,15 +1379,6 @@ async def video_queue_worker(application):
                 profile_id = DEFAULT_PROFILE_ID
                 profile = PROFILES[DEFAULT_PROFILE_ID]
                 display_name = _profile_display_name(profile_id)
-            if await _already_processing(application, job, profile, include_audio):
-                if job.status_message:
-                    try:
-                        await job.status_message.edit_text("Already processing or previously completed with this level.", reply_markup=None)
-                    except TelegramError:
-                        pass
-                pending_videos.pop(job.token, None)
-                store.delete_video_job(job.token)
-                continue
             pending_videos.pop(job.token, None)
             store.update_video_job(job.token, state="processing")
             task = asyncio.create_task(process_video(
@@ -1417,6 +1410,10 @@ async def video_queue_worker(application):
             queue.task_done()
 
 
+def _cancel_actions(source_id):
+    return f"/again_{source_id} · /delete_{source_id}"
+
+
 async def _cancel_video_job(application, chat_id, user_id, token):
     store = application.bot_data["store"]
     target = store.get_video_job(token)
@@ -1438,18 +1435,21 @@ async def _cancel_video_job(application, chat_id, user_id, token):
     if active and active.token == token and task and not task.done():
         task.cancel()
 
+    source_id = (store.retry_source(chat_id, target["original_message_id"], user_id)
+                 or target["original_message_id"])
     status_id = target.get("status_message_id")
     if status_id:
+        store.remember_retry_source(chat_id, status_id, source_id, user_id)
         try:
             await application.bot.edit_message_text(
-                chat_id=chat_id, message_id=status_id, text="❌ Cancelled\n/again",
+                chat_id=chat_id, message_id=status_id, text="❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id),
                 reply_markup=None)
             return True
         except TelegramError:
             pass
     try:
         await application.bot.send_message(
-            chat_id=chat_id, text="❌ Cancelled\n/again",
+            chat_id=chat_id, text="❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id),
             reply_parameters=ReplyParameters(message_id=target["original_message_id"]))
     except TelegramError:
         logger.exception("Could not post cancellation confirmation for job %s.", token)
@@ -1532,7 +1532,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer("Access denied.", show_alert=True)
         return
     parts = (query.data or "").split(":")
-    if len(parts) < 2:
+    if len(parts) < 2 and parts[0] != "leback":
         return
     action = parts[0]
     video_selection_action = action in {"enc", "use", "passthrough"}
@@ -1865,17 +1865,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     selected_profile = _resolve_profile(store, chat_id, profile_id)
     if selected_profile and display_name == "Gif LQ":
         selected_profile = replace(selected_profile, use_two_pass=False)
-    if selected_profile and await _already_processing(context.application, job, selected_profile, include_audio):
-        store.update_video_job(token, state="cancelled")
-        if not job.selection.done():
-            job.selection.set_result((profile_id, include_audio, display_name))
-        pending_videos.pop(token, None)
-        await query.edit_message_text("Already processing or previously completed with this level.", reply_markup=None)
-        return
     store.update_video_job(token, state="queued", selected_profile_id=profile_id,
                            include_audio=include_audio, display_name=display_name)
     if not job.selection.done():
         job.selection.set_result((profile_id, include_audio, display_name))
+        context.application.bot_data["video_queue"].put_nowait(job)
     try:
         await query.answer()
     except TelegramError:
@@ -2179,7 +2173,7 @@ async def process_video(pending, profile, status_message,
         except asyncio.CancelledError:
             if status_message:
                 try:
-                    await status_message.edit_text("❌ Cancelled\n/again", reply_markup=None)
+                    await status_message.edit_text("❌ Cancelled\n" + _cancel_actions(job.source_message_id or job.original_message.message_id), reply_markup=None)
                 except TelegramError:
                     pass
             raise
