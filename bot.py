@@ -193,7 +193,7 @@ def _resolve_profile(store, chat_id, profile_id):
             rate = 15
         if codec == "opus" and rate == 20:
             rate = 25
-        if codec == "aac" and rate == 58:
+        if codec == "aac" and rate in {56, 58}:
             codec, rate = "opus", 56
         allowed = {"opus": {15, 25, 40, 56}, "aac": {48, 64}}
         if codec not in allowed or rate not in allowed[codec]:
@@ -210,11 +210,13 @@ def _resolve_profile(store, chat_id, profile_id):
             bitrate = int(config["bitrate"])
             bitrate = {150: 135, 200: 180, 270: 243, 350: 315}.get(bitrate, bitrate)
             audio = int(config["audio"])
+            if audio == 20:
+                audio = 25
             preset = str(config["preset"])
             use_two_pass = bool(config.get("two_pass", False))
             if resolution not in CUSTOM_DIMENSIONS or codec not in {"x264", "x265"}:
                 return None
-            if bitrate not in {100, 135, 180, 243, 315} or audio not in {15, 20, 25, 40}:
+            if bitrate not in {100, 135, 180, 243, 315} or audio not in {15, 25, 40}:
                 return None
             if preset not in {"fast", "medium", "slow", "slower", "placebo"}:
                 return None
@@ -635,6 +637,8 @@ def _normalize_level_audio(codec, rate):
         return "opus", 56
     if codec == "opus" and rate == 20:
         return "opus", 25
+    if codec == "aac" and rate == 56:
+        return "opus", 56
     if codec == "opus" and rate == 48:
         return "aac", 48
     if codec == "aac" and rate == 40:
@@ -1707,7 +1711,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             rate = str(saved.get("audio", "15"))
             if codec == "opus" and rate == "20":
                 rate = "25"
-            if codec == "aac" and rate == "58":
+            if codec == "aac" and rate in {"56", "58"}:
                 codec, rate = "opus", "56"
             if codec not in {"opus", "aac"} or rate not in ({"15", "25", "40", "56"} if codec == "opus" else {"48", "64"}):
                 codec, rate = "opus", "15"
