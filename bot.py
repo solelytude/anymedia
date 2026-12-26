@@ -612,6 +612,13 @@ def _base_level_config(profile_id):
             "preset": profile.preset, "passes": "2" if profile.use_two_pass else "1"}
 
 
+# Audio buttons select the codec and bitrate together.
+LEVEL_AUDIO_CODECS = {
+    "15": "opus", "20": "opus", "40": "opus", "48": "aac",
+    "56": "opus", "58": "aac", "64": "aac",
+}
+
+
 def _level_editor_keyboard(token, config):
     if config.get("_passthrough"):
         codec = config.get("_audio_codec", "opus")
@@ -638,7 +645,7 @@ def _level_editor_keyboard(token, config):
             if key == "audio":
                 rates = (15, 20, 40, 48, 56, 58, 64)
                 excluded = {58, 64} if profile.profile_id in {1, 2, 3} else {15}
-                options = [(str(rate), f"{codec.upper()} {rate}") for rate in rates if rate not in excluded]
+                options = [(str(rate), f"{LEVEL_AUDIO_CODECS[str(rate)]} {rate}") for rate in rates if rate not in excluded]
             rows.append([InlineKeyboardButton(("✓ " if value == config[key] else "") + label,
                          callback_data=f"le:{token}:{key}:{value}") for value, label in options])
     rows.append([
@@ -1724,6 +1731,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if value not in {"opus", "aac"}:
                         return
                     session["config"][key] = value
+                    if LEVEL_AUDIO_CODECS.get(session["config"]["audio"]) != value:
+                        session["config"]["audio"] = "40" if value == "opus" else "48"
                     await query.edit_message_reply_markup(
                         reply_markup=_level_editor_keyboard(session["token"], session["config"]))
                     return
@@ -1737,6 +1746,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                         (pid in {4, 5} and value == "15")):
                     return
                 session["config"][key] = value
+                if key == "audio":
+                    session["config"]["audio_codec"] = LEVEL_AUDIO_CODECS[value]
             await query.edit_message_reply_markup(
                 reply_markup=_level_editor_keyboard(session["token"], session["config"]))
             return
