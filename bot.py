@@ -624,7 +624,7 @@ def _level_editor_keyboard(token, config):
         rows = [[InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates]]
     else:
-        profile = PROFILES[config["_profile_id"]]
+        profile = PROFILES[config.get("_profile_id", DEFAULT_PROFILE_ID)]
         codec = profile.audio_codec
         rows = []
         for key, options in LEVEL_EDITOR_ROWS.items():
