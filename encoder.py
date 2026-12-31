@@ -10,7 +10,7 @@ from typing import Optional
 
 DEFAULT_AUDIO_BITRATE_KBPS = 25
 DEFAULT_TARGET_KIB_PER_30_SECONDS = 800
-MAX_OUTPUT_BYTES = 48 * 1024 * 1024
+MAX_OUTPUT_BYTES = 2000 * 1024 * 1024  # Local Bot API upload limit (2000 MiB).
 MIN_VIDEO_BITRATE_BPS = 45_000
 MAX_VIDEO_BITRATE_BPS = 2_500_000
 MAX_MOTION_ANALYSIS_SECONDS = 120
@@ -262,7 +262,7 @@ async def encode_profile(input_path, output_path, ffmpeg_path="ffmpeg",
     if not output.exists() or output.stat().st_size == 0:
         raise EncodingError("FFmpeg finished but no output file was created.")
     if output.stat().st_size > MAX_OUTPUT_BYTES:
-        raise EncodingError("The output exceeds the 48 MB limit for Telegram delivery.")
+        raise EncodingError("The output exceeds the 2000 MiB limit for the Local Bot API.")
     result = await probe_video(output_path, ffprobe_path)
     if result.has_audio != encode_audio:
         raise EncodingError("Output validation failed: audio stream does not match the selected mode.")
@@ -295,7 +295,7 @@ async def passthrough_video(input_path, output_path, ffmpeg_path="ffmpeg",
     if not output.exists() or output.stat().st_size == 0:
         raise EncodingError("FFmpeg finished but no passthrough output file was created.")
     if output.stat().st_size > MAX_OUTPUT_BYTES:
-        raise EncodingError("The passthrough output exceeds the 48 MB limit for Telegram delivery.")
+        raise EncodingError("The passthrough output exceeds the 2000 MiB limit for the Local Bot API.")
     result = await probe_video(output_path, ffprobe_path)
     if (result.width, result.height) != (source.width, source.height) or (video_options[1] == "copy" and result.video_codec != source.video_codec):
         raise EncodingError("Passthrough validation failed: the video stream was changed.")
@@ -375,4 +375,4 @@ async def extract_audio(input_path, output_path, codec, bitrate, ffmpeg_path="ff
     if not output.exists() or not output.stat().st_size:
         raise EncodingError("No audio output was created.")
     if output.stat().st_size > MAX_OUTPUT_BYTES:
-        raise EncodingError("The audio output exceeds the 48 MB delivery limit.")
+        raise EncodingError("The audio output exceeds the 2000 MiB Local Bot API delivery limit.")

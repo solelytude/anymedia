@@ -41,6 +41,12 @@ class ProfileConfigurationTests(unittest.TestCase):
 
 
 class BitratePlanningTests(unittest.TestCase):
+    def test_local_api_output_limit_allows_files_over_48_mib(self):
+        self.assertEqual(encoder.MAX_OUTPUT_BYTES, 2000 * 1024 * 1024)
+        plan = calculate_bitrate_plan(3600, True, target_kib_per_30_seconds=20000)
+        self.assertGreater(plan.target_bytes, 48 * 1024 * 1024)
+        self.assertLessEqual(plan.target_bytes, encoder.MAX_OUTPUT_BYTES)
+
     def test_default_target(self):
         plan = calculate_bitrate_plan(30, True)
         self.assertEqual(plan.target_bytes, 800 * 1024)
