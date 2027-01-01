@@ -323,12 +323,27 @@ def audio_keyboard(token, duration=False):
 
 
 def _passthrough_keyboard(token, store, chat_id, cut=False):
+    saved = store.get_level_profile(chat_id, -1) if store else None
+    levels = {
+        "opus15": 15, "opus40": 40, "aac48": 48, "aac56": 56,
+    }
+    levels.update((saved or {}).get("passthrough_levels", {}))
+    labels = {}
+    for key, default in (("opus15", 15), ("opus40", 40), ("aac48", 48), ("aac56", 56)):
+        try:
+            rate = int(levels.get(key, default))
+        except (TypeError, ValueError):
+            rate = default
+        if not 8 <= rate <= 512:
+            rate = default
+        labels[key] = rate
+
     suffix = ":cut" if cut else ""
     rows = [
-        [InlineKeyboardButton("🎙 Opus 15", callback_data=f"passthroughlevel:{token}:opus15{suffix}")],
-        [InlineKeyboardButton("🎙 Opus 40", callback_data=f"passthroughlevel:{token}:opus40{suffix}")],
-        [InlineKeyboardButton("🔉 AAC 48", callback_data=f"passthroughlevel:{token}:aac48{suffix}")],
-        [InlineKeyboardButton("🔉 AAC 56", callback_data=f"passthroughlevel:{token}:aac56{suffix}")],
+        [InlineKeyboardButton(f"🎙 Opus {labels['opus15']}", callback_data=f"passthroughlevel:{token}:opus15{suffix}")],
+        [InlineKeyboardButton(f"🎙 Opus {labels['opus40']}", callback_data=f"passthroughlevel:{token}:opus40{suffix}")],
+        [InlineKeyboardButton(f"🔉 AAC {labels['aac48']}", callback_data=f"passthroughlevel:{token}:aac48{suffix}")],
+        [InlineKeyboardButton(f"🔉 AAC {labels['aac56']}", callback_data=f"passthroughlevel:{token}:aac56{suffix}")],
         [InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
     ]
     return InlineKeyboardMarkup(rows)
