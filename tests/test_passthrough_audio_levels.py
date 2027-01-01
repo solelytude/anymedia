@@ -24,12 +24,45 @@ def test_anymedia_input_and_output_limits_are_2000_mib():
 
 def test_passthrough_selection_menu_has_four_audio_choices():
     markup = _passthrough_keyboard("token", FakeStore(), 123)
-    callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
-    assert callbacks[:4] == [
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    assert [button.callback_data for button in buttons[:4]] == [
         "passthroughlevel:token:opus15",
         "passthroughlevel:token:opus40",
         "passthroughlevel:token:aac48",
         "passthroughlevel:token:aac56",
+    ]
+    assert [button.text for button in buttons[:4]] == [
+        "🎙 Opus 15", "🎙 Opus 40", "🔉 AAC 48", "🔉 AAC 56",
+    ]
+
+
+def test_passthrough_selection_menu_labels_follow_saved_custom_rates():
+    store = FakeStore({-1: {"passthrough_levels": {
+        "opus15": 19, "opus40": 44, "aac48": 52, "aac56": 58,
+    }}})
+    for cut in (False, True):
+        markup = _passthrough_keyboard("token", store, 123, cut=cut)
+        buttons = [button for row in markup.inline_keyboard for button in row]
+        assert [button.text for button in buttons[:4]] == [
+            "🎙 Opus 19", "🎙 Opus 44", "🔉 AAC 52", "🔉 AAC 58",
+        ]
+        suffix = ":cut" if cut else ""
+        assert [button.callback_data for button in buttons[:4]] == [
+            f"passthroughlevel:token:opus15{suffix}",
+            f"passthroughlevel:token:opus40{suffix}",
+            f"passthroughlevel:token:aac48{suffix}",
+            f"passthroughlevel:token:aac56{suffix}",
+        ]
+
+
+def test_passthrough_selection_menu_falls_back_for_invalid_saved_rates():
+    store = FakeStore({-1: {"passthrough_levels": {
+        "opus15": "invalid", "opus40": 999, "aac48": None, "aac56": 58,
+    }}})
+    markup = _passthrough_keyboard("token", store, 123)
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    assert [button.text for button in buttons[:4]] == [
+        "🎙 Opus 15", "🎙 Opus 40", "🔉 AAC 48", "🔉 AAC 58",
     ]
 
 
