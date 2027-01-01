@@ -147,9 +147,9 @@ CUSTOM_DIMENSIONS = {"180": 320, "240": 426, "360": 640, "480": 854, "540": 960,
 
 
 def _profile_display_name(profile_id):
-    if profile_id == -1 or profile_id in {-7, -8, -9}:
+    if profile_id == -1 or profile_id in {-7, -8, -9, -10}:
         return {-7: "Passthrough · Opus 15", -8: "Passthrough · Opus 40",
-                -9: "Passthrough · AAC 56"}.get(profile_id, "Passthrough")
+                -9: "Passthrough · AAC 56", -10: "Passthrough · AAC 48"}.get(profile_id, "Passthrough")
     if profile_id in {-4, -5, -6}:
         return {-4: "Opus", -5: "AAC", -6: "MediaInfo"}[profile_id]
     if profile_id == CUSTOM_PROFILE_ID:
@@ -1758,7 +1758,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             profile_id = int(parts[1])
         except (ValueError, IndexError):
             return
-        if profile_id not in PROFILES and profile_id not in {-1, -4, -5, -7, -8, -9}:
+        if profile_id not in PROFILES and profile_id not in {-1, -4, -5, -7, -8, -9, -10}:
             return
         token = uuid.uuid4().hex[:8]
         if profile_id == -1:
@@ -1957,7 +1957,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "Passthrough — choose the audio level:",
                     reply_markup=_passthrough_keyboard(token, store, chat_id, cut=True))
                 return
-            if pid not in PROFILES and pid not in {CUSTOM_PROFILE_ID, -1, -4, -5, -6, -7, -8, -9}:
+            if pid not in PROFILES and pid not in {CUSTOM_PROFILE_ID, -1, -4, -5, -6, -7, -8, -9, -10}:
                 return
             context.user_data.setdefault("cut_requests", {})[chat_id] = (token, pid)
             await query.edit_message_text("Send the time range as text: HH:MM:SS - HH:MM:SS\nExample: 00:20:11 - 00:18:00\n\n<code>00:00:00 - 00:00:00</code>",
@@ -2005,7 +2005,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if job.media_kind == "audio" and profile_id not in {-4, -5, -6}:
         await query.answer("Choose an audio level.", show_alert=True)
         return
-    if profile_id in {-1, -4, -5, -6, -7, -8, -9}:
+    if profile_id in {-1, -4, -5, -6, -7, -8, -9, -10}:
         pass
     elif profile_id == CUSTOM_PROFILE_ID:
         pass
