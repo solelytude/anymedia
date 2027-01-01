@@ -53,12 +53,15 @@ def test_passthrough_editor_prompts_for_numeric_values():
         "passthrough_levels": {"opus15": 15, "opus40": 40, "aac48": 48, "aac56": 56},
     })
     callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
-    assert [value for value in callbacks if ":edit:" in value] == [
+    assert callbacks == [
         "le:token:edit:opus15",
         "le:token:edit:opus40",
         "le:token:edit:aac48",
         "le:token:edit:aac56",
+        "les:token",
+        "leback",
     ]
+    assert not any(":codec:" in value or ":audio:" in value for value in callbacks)
 
 
 def test_passthrough_button_opens_audio_level_menu():
