@@ -47,7 +47,7 @@ RAILWAY_CLI_PATH = os.getenv("RAILWAY_CLI_PATH", "railway")
 RAILWAY_WORKSPACE_NAME = os.getenv("RAILWAY_WORKSPACE_NAME", "My Projects").strip()
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DATABASE_PATH = DATA_DIR / "settings.sqlite3"
-MAX_INPUT_BYTES = float('inf')  # Local Bot API has no download size limit.
+MAX_INPUT_BYTES = 2000 * 1024 * 1024  # Local Bot API input limit (2000 MiB).
 
 def _parse_allowed_user_ids(value):
     allowed = set()
@@ -147,8 +147,9 @@ CUSTOM_DIMENSIONS = {"180": 320, "240": 426, "360": 640, "480": 854, "540": 960,
 
 
 def _profile_display_name(profile_id):
-    if profile_id == -1:
-        return "Passthrough"
+    if profile_id == -1 or profile_id in {-7, -8, -9}:
+        return {-7: "Passthrough · Opus 15", -8: "Passthrough · Opus 40",
+                -9: "Passthrough · AAC 56"}.get(profile_id, "Passthrough")
     if profile_id in {-4, -5, -6}:
         return {-4: "Opus", -5: "AAC", -6: "MediaInfo"}[profile_id]
     if profile_id == CUSTOM_PROFILE_ID:
@@ -161,7 +162,7 @@ def _default_profile_choice(store, chat_id, profile_id=None):
         profile_id = DEFAULT_PROFILE_ID
     if profile_id in {-2, -3}:
         profile_id = DEFAULT_PROFILE_ID
-    if profile_id in {-1, -4, -5, -6}:
+    if profile_id in {-1, -4, -5, -6, -7, -8, -9}:
         return profile_id, True, _profile_display_name(profile_id)
     if profile_id not in PROFILES and profile_id != CUSTOM_PROFILE_ID:
         profile_id = DEFAULT_PROFILE_ID
@@ -184,8 +185,21 @@ def _resolve_profile(store, chat_id, profile_id):
             rate = default
         return EncodingProfile(profile_id, name, name, 0, rate, 0, False,
                                audio_codec="aac" if profile_id == -5 else "opus")
-    if profile_id == -1:
+    if profile_id in {-1, -7, -8, -9}:
         saved = store.get_level_profile(chat_id, -1) if store else None
+        levels = (saved or {}).get("passthrough_levels", {})
+        selected = {-7: ("opus", "opus15", 15), -8: ("opus", "opus40", 40),
+                    -9: ("aac", "aac56", 56)}.get(profile_id)
+        if selected:
+            codec, key, default_rate = selected
+            try:
+                rate = int(levels.get(key, default_rate))
+            except (TypeError, ValueError):
+                rate = default_rate
+            if not 8 <= rate <= 512:
+                rate = default_rate
+            return EncodingProfile(-1, "Passthrough", f"Video copy · {codec.upper()} {rate} kbps",
+                                   0, rate, 0, False, audio_codec=codec)
         codec = str((saved or {}).get("audio_codec", "opus")).lower()
         try:
             rate = int((saved or {}).get("audio", 15))
@@ -308,12 +322,28 @@ def audio_keyboard(token, duration=False):
     return InlineKeyboardMarkup(rows)
 
 
+def _passthrough_keyboard(token, store, chat_id, cut=False):
+    saved = store.get_level_profile(chat_id, -1) or {}
+    levels = {"opus15": 15, "opus40": 40, "aac56": 56}
+    levels.update(saved.get("passthrough_levels", {}))
+    suffix = ":cut" if cut else ""
+    rows = [
+        [InlineKeyboardButton("🎙 Opus 15", callback_data=f"passthroughlevel:{token}:opus15{suffix}")],
+        [InlineKeyboardButton("🎙 Opus 40", callback_data=f"passthroughlevel:{token}:opus40{suffix}")],
+        [InlineKeyboardButton("🔉 AAC 56", callback_data=f"passthroughlevel:{token}:aac56{suffix}")],
+        [InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
+    ]
+    return InlineKeyboardMarkup(rows)
+
+
 def video_keyboard(token, duration=False):
     action = "cut" if duration else "enc"
     def button(label, pid):
         return InlineKeyboardButton(label, callback_data=f"{action}:{token}:{pid}")
+    passthrough_button = InlineKeyboardButton(
+        "🎞 Passthrough", callback_data=(f"cut:{token}:-1" if duration else f"passthrough:{token}:-1"))
     rows = [
-        [button("🎞 Passthrough", -1), button("🎙 Opus", -4), button("🔉 AAC", -5)],
+        [passthrough_button, button("🎙 Opus", -4), button("🔉 AAC", -5)],
         [button("📼 Custom", 0), button("🎥 480p", 5), button("🎥 360p HQ", 4)],
         [button("📽 360p MQ", 3), button("📹 360p LQ", 2), button("📹 240p", 1)],
         [button("📝 MediaInfo", -6), InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
@@ -652,12 +682,19 @@ def _level_audio_codec(rate, current_codec):
 
 def _level_editor_keyboard(token, config):
     if config.get("_passthrough"):
-        codec = config.get("_audio_codec", "opus")
+        levels = config.get("passthrough_levels", {"opus15": 15, "opus40": 40, "aac56": 56})
+        codec = config.get("_audio_codec", "opus").lower()
+        audio = str(config.get("audio", "15"))
         rates = (15, 25, 40, 56) if codec == "opus" else (48, 64)
         rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
                  callback_data=f"le:{token}:codec:{value}") for value in ("opus", "aac")]]
-        rows.append([InlineKeyboardButton(("✓ " if str(rate) == config["audio"] else "") + f"{codec} {rate}",
+        rows.append([InlineKeyboardButton(("✓ " if str(rate) == audio else "") + f"{codec} {rate}",
                  callback_data=f"le:{token}:audio:{rate}") for rate in rates])
+        rows.extend([
+            [InlineKeyboardButton(f"Edit Opus 15 · {levels.get('opus15', 15)} kbps", callback_data=f"le:{token}:edit:opus15")],
+            [InlineKeyboardButton(f"Edit Opus 40 · {levels.get('opus40', 40)} kbps", callback_data=f"le:{token}:edit:opus40")],
+            [InlineKeyboardButton(f"Edit AAC 56 · {levels.get('aac56', 56)} kbps", callback_data=f"le:{token}:edit:aac56")],
+        ])
     elif config.get("_audio_codec"):
         codec = config["_audio_codec"].lower()
         rates = (15, 25, 40, 56) if codec == "opus" else (48, 64)
@@ -889,6 +926,25 @@ async def handle_admin_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raw_value = (update.effective_message.text or "").strip()
     chat_id = update.effective_chat.id
     cut = context.user_data.get("cut_requests", {}).get(chat_id)
+    editor = context.user_data.get("levels_editor")
+    if editor and editor.get("editing_passthrough_key") and _is_authorized(update):
+        if not raw_value.isdigit() or not 8 <= int(raw_value) <= 512:
+            await update.effective_message.reply_text("Enter a whole number from 8 to 512 kbps.")
+            return
+        key = editor.pop("editing_passthrough_key")
+        levels = editor["config"].setdefault("passthrough_levels", {"opus15": 15, "opus40": 40, "aac56": 56})
+        levels[key] = int(raw_value)
+        store = context.application.bot_data["store"]
+        store.save_level_profile(chat_id, -1, {"passthrough_levels": dict(levels)})
+        try:
+            await context.bot.edit_message_text(
+                chat_id=chat_id, message_id=editor["message_id"],
+                text="Levels Editor  |  Passthrough",
+                reply_markup=_level_editor_keyboard(editor["token"], editor["config"]))
+        except TelegramError:
+            pass
+        await update.effective_message.reply_text(f"{key} updated to {raw_value} kbps.")
+        return
     if cut and _is_authorized(update):
         token, pid = cut
         job = pending_videos.get(token)
@@ -1281,6 +1337,9 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE, orig
     if not video_data:
         return
     file_id, file_size, file_name, file_unique_id = video_data
+    if file_size and file_size > MAX_INPUT_BYTES:
+        await message.reply_text("❌ Input exceeds the 2000 MiB Local Bot API limit.")
+        return
     media_kind = ("audio" if (message.audio or message.voice or
                   _is_audio_document(message.document))
                   else "video")
@@ -1702,20 +1761,22 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             profile_id = int(parts[1])
         except (ValueError, IndexError):
             return
-        if profile_id not in PROFILES and profile_id not in {-1, -4, -5}:
+        if profile_id not in PROFILES and profile_id not in {-1, -4, -5, -7, -8, -9}:
             return
         token = uuid.uuid4().hex[:8]
         if profile_id == -1:
             saved = store.get_level_profile(chat_id, -1) or {}
+            passthrough_levels = {"opus15": 15, "opus40": 40, "aac56": 56}
+            passthrough_levels.update(saved.get("passthrough_levels", {}))
             codec = str(saved.get("audio_codec", "opus")).lower()
             rate = str(saved.get("audio", "15"))
-            if codec == "opus" and rate == "20":
-                rate = "25"
-            if codec == "aac" and rate in {"56", "58"}:
-                codec, rate = "opus", "56"
-            if codec not in {"opus", "aac"} or rate not in ({"15", "25", "40", "56"} if codec == "opus" else {"48", "64"}):
+            if codec not in {"opus", "aac"}:
                 codec, rate = "opus", "15"
-            config = {"_passthrough": True, "_audio_codec": codec, "audio": rate}
+            allowed = {"opus": {"15", "25", "40", "56"}, "aac": {"48", "64"}}
+            if rate not in allowed[codec]:
+                rate = "15" if codec == "opus" else "48"
+            config = {"_passthrough": True, "_audio_codec": codec,
+                      "audio": rate, "passthrough_levels": passthrough_levels}
         elif profile_id in {-4, -5}:
             config = {"_audio_codec": "Opus" if profile_id == -4 else "AAC",
                       "audio": str(_resolve_profile(store, chat_id, profile_id).audio_bitrate_kbps)}
@@ -1742,19 +1803,34 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             key, value = parts[2], parts[3]
             if session["profile_id"] == -1:
+                if key == "edit" and value in {"opus15", "opus40", "aac56"}:
+                    session["editing_passthrough_key"] = value
+                    label = {"opus15": "Opus 15", "opus40": "Opus 40", "aac56": "AAC 56"}[value]
+                    await query.edit_message_text(
+                        f"Send a numeric bitrate for {label} (8–512 kbps).",
+                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"le:{session['token']}:back:passthrough")]]))
+                    return
                 config = session["config"]
+                if key == "back":
+                    session.pop("editing_passthrough_key", None)
+                    await query.edit_message_text("Levels Editor  |  Passthrough",
+                        reply_markup=_level_editor_keyboard(session["token"], config))
+                    return
                 if key == "codec" and value in {"opus", "aac"}:
                     config["_audio_codec"] = value
                     allowed = {"15", "25", "40", "56"} if value == "opus" else {"48", "64"}
-                    if config["audio"] not in allowed:
-                        config["audio"] = "15" if value == "opus" else "56"
+                    if config.get("audio") not in allowed:
+                        config["audio"] = "15" if value == "opus" else "48"
                 elif key == "audio":
-                    allowed = {"15", "25", "40", "56"} if config["_audio_codec"] == "opus" else {"48", "64"}
+                    allowed = {"15", "25", "40", "56"} if config.get("_audio_codec") == "opus" else {"48", "64"}
                     if value not in allowed:
                         return
                     config["audio"] = value
                 else:
                     return
+                await query.edit_message_reply_markup(
+                    reply_markup=_level_editor_keyboard(session["token"], config))
+                return
             elif session["profile_id"] in {-4, -5}:
                 rates = {15, 25, 40, 56} if session["profile_id"] == -4 else {48, 64}
                 if key != "audio" or value not in {str(rate) for rate in rates}:
@@ -1786,8 +1862,12 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         saved_config = dict(session["config"])
         saved_config.pop("_profile_id", None)
         if session["profile_id"] == -1:
-            saved_config = {"audio_codec": saved_config["_audio_codec"],
-                            "audio": saved_config["audio"]}
+            saved_config = {
+                "audio_codec": saved_config.get("_audio_codec", "opus"),
+                "audio": saved_config.get("audio", "15"),
+                "passthrough_levels": saved_config.get("passthrough_levels",
+                    {"opus15": 15, "opus40": 40, "aac56": 56}),
+            }
         store.save_level_profile(chat_id, session["profile_id"], saved_config)
         label = {-1: "Passthrough", -4: "Opus", -5: "AAC"}.get(
             session["profile_id"], f"Level {6 - session['profile_id']}")
@@ -1897,14 +1977,19 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             if job.media_kind == "audio" and pid not in {-4, -5, -6}:
                 return
-            if pid not in PROFILES and pid not in {CUSTOM_PROFILE_ID, -1, -4, -5, -6}:
+            if pid == -1:
+                await query.edit_message_text(
+                    "Passthrough — choose the audio level:",
+                    reply_markup=_passthrough_keyboard(token, store, chat_id, cut=True))
+                return
+            if pid not in PROFILES and pid not in {CUSTOM_PROFILE_ID, -1, -4, -5, -6, -7, -8, -9}:
                 return
             context.user_data.setdefault("cut_requests", {})[chat_id] = (token, pid)
             await query.edit_message_text("Send the time range as text: HH:MM:SS - HH:MM:SS\nExample: 00:20:11 - 00:18:00\n\n<code>00:00:00 - 00:00:00</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_cancel_keyboard(token))
         return
-    if action not in {"enc", "use", "passthrough"}:
+    if action not in {"enc", "use", "passthrough", "passthroughlevel"}:
         return
     token = parts[1]
     job = pending_videos.get(token)
@@ -1916,9 +2001,23 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     include_audio = action != "gif"
     if action == "passthrough":
-        profile_id = -1
+        await query.edit_message_text(
+            "Passthrough — choose the audio level:",
+            reply_markup=_passthrough_keyboard(token, store, chat_id))
+        return
+    if action == "passthroughlevel":
+        slot = parts[2] if len(parts) > 2 else ""
+        profile_id = {"opus15": -7, "opus40": -8, "aac56": -9}.get(slot)
+        if profile_id is None:
+            return
         include_audio = True
-        display_name = "Passthrough"
+        display_name = _profile_display_name(profile_id)
+        if len(parts) > 3 and parts[3] == "cut":
+            context.user_data.setdefault("cut_requests", {})[chat_id] = (token, profile_id)
+            await query.edit_message_text(
+                "Send the time range as text: HH:MM:SS - HH:MM:SS",
+                reply_markup=_cancel_keyboard(token))
+            return
     else:
         try:
             profile_id = int(parts[2]) if action == "enc" else DEFAULT_PROFILE_ID
@@ -1930,7 +2029,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if job.media_kind == "audio" and profile_id not in {-4, -5, -6}:
         await query.answer("Choose an audio level.", show_alert=True)
         return
-    if profile_id in {-1, -4, -5, -6}:
+    if profile_id in {-1, -4, -5, -6, -7, -8, -9}:
         pass
     elif profile_id == CUSTOM_PROFILE_ID:
         pass
@@ -1970,7 +2069,7 @@ def _classify_processing_error(exc, stage):
             return "RAM_EXHAUSTED"
         if "killed" in message:
             return "CPU_LIMIT"
-        if "20 mb" in message:
+        if "2000 mib" in message:
             return "INPUT_TOO_LARGE"
         if "timed out" in message:
             return "CPU_LIMIT" if stage == "encode" else "ENCODE_TIMEOUT"
@@ -2021,6 +2120,8 @@ async def process_video(pending, profile, status_message,
             await _wait_for_disk(status_message, file_id, file_unique_id, file_size, job_token)
             input_path, cache_hit = await get_cached_telegram_file(
                 context.bot, file_id, file_unique_id)
+            if input_path.stat().st_size > MAX_INPUT_BYTES:
+                raise EncodingError("Input exceeds the 2000 MiB Local Bot API limit.")
             ACTIVE_PATHS.add(input_path)
             if cache_hit and status_message:
                 try:

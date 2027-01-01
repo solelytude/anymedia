@@ -1,0 +1,61 @@
+from bot import (
+    MAX_INPUT_BYTES,
+    _level_editor_keyboard,
+    _passthrough_keyboard,
+    _resolve_profile,
+    video_keyboard,
+)
+from encoder import MAX_OUTPUT_BYTES
+
+
+class FakeStore:
+    def __init__(self, levels=None):
+        self.levels = levels or {}
+
+    def get_level_profile(self, chat_id, profile_id):
+        return self.levels.get(profile_id)
+
+
+def test_anymedia_input_and_output_limits_are_2000_mib():
+    expected = 2000 * 1024 * 1024
+    assert MAX_INPUT_BYTES == expected
+    assert MAX_OUTPUT_BYTES == expected
+
+
+def test_passthrough_selection_menu_has_three_configurable_audio_choices():
+    markup = _passthrough_keyboard("token", FakeStore(), 123)
+    callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
+    assert callbacks[:3] == [
+        "passthroughlevel:token:opus15",
+        "passthroughlevel:token:opus40",
+        "passthroughlevel:token:aac56",
+    ]
+
+
+def test_passthrough_selection_uses_saved_numeric_rates():
+    store = FakeStore({-1: {"passthrough_levels": {
+        "opus15": 19, "opus40": 44, "aac56": 61,
+    }}})
+    opus_low = _resolve_profile(store, 123, -7)
+    opus_high = _resolve_profile(store, 123, -8)
+    aac = _resolve_profile(store, 123, -9)
+    assert (opus_low.audio_codec, opus_low.audio_bitrate_kbps) == ("opus", 19)
+    assert (opus_high.audio_codec, opus_high.audio_bitrate_kbps) == ("opus", 44)
+    assert (aac.audio_codec, aac.audio_bitrate_kbps) == ("aac", 61)
+
+
+def test_passthrough_editor_prompts_for_numeric_values():
+    markup = _level_editor_keyboard("token", {
+        "_passthrough": True,
+        "passthrough_levels": {"opus15": 15, "opus40": 40, "aac56": 56},
+    })
+    callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
+    assert [value for value in callbacks if ":edit:" in value] == [
+        "le:token:edit:opus15",
+        "le:token:edit:opus40",
+        "le:token:edit:aac56",
+    ]
+
+
+def test_passthrough_button_opens_audio_level_menu():
+    assert video_keyboard("token").inline_keyboard[0][0].callback_data == "passthrough:token:-1"
