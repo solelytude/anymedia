@@ -50,7 +50,7 @@ def test_passthrough_editor_prompts_for_numeric_values():
         "passthrough_levels": {"opus15": 15, "opus40": 40, "aac56": 56},
     })
     callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
-    assert callbacks[:3] == [
+    assert [value for value in callbacks if ":edit:" in value] == [
         "le:token:edit:opus15",
         "le:token:edit:opus40",
         "le:token:edit:aac56",
@@ -58,4 +58,4 @@ def test_passthrough_editor_prompts_for_numeric_values():
 
 
 def test_passthrough_button_opens_audio_level_menu():
-    assert video_keyboard("token").inline_keyboard[0][0].callback_data == "passthrough:token"
+    assert video_keyboard("token").inline_keyboard[0][0].callback_data == "passthrough:token:-1"
