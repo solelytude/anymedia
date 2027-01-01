@@ -328,9 +328,9 @@ def _passthrough_keyboard(token, store, chat_id, cut=False):
     levels.update(saved.get("passthrough_levels", {}))
     suffix = ":cut" if cut else ""
     rows = [
-        [InlineKeyboardButton(f"🎙 Opus {levels['opus15']}", callback_data=f"passthroughlevel:{token}:opus15{suffix}")],
-        [InlineKeyboardButton(f"🎙 Opus {levels['opus40']}", callback_data=f"passthroughlevel:{token}:opus40{suffix}")],
-        [InlineKeyboardButton(f"🔉 AAC {levels['aac56']}", callback_data=f"passthroughlevel:{token}:aac56{suffix}")],
+        [InlineKeyboardButton("🎙 Opus 15", callback_data=f"passthroughlevel:{token}:opus15{suffix}")],
+        [InlineKeyboardButton("🎙 Opus 40", callback_data=f"passthroughlevel:{token}:opus40{suffix}")],
+        [InlineKeyboardButton("🔉 AAC 56", callback_data=f"passthroughlevel:{token}:aac56{suffix}")],
         [InlineKeyboardButton("❌ Cancel", callback_data=f"canceljob:{token}")],
     ]
     return InlineKeyboardMarkup(rows)
