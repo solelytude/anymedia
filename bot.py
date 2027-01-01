@@ -323,7 +323,6 @@ def audio_keyboard(token, duration=False):
 
 
 def _passthrough_keyboard(token, store, chat_id, cut=False):
-    saved = store.get_level_profile(chat_id, -1) or {}
     suffix = ":cut" if cut else ""
     rows = [
         [InlineKeyboardButton("🎙 Opus 15", callback_data=f"passthroughlevel:{token}:opus15{suffix}")],
