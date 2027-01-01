@@ -2001,6 +2001,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     include_audio = action != "gif"
     if action == "passthrough":
+        await query.answer()
         await query.edit_message_text(
             "Passthrough — choose the audio level:",
             reply_markup=_passthrough_keyboard(token, store, chat_id))
