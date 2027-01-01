@@ -1812,6 +1812,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     return
                 config = session["config"]
                 if key == "back":
+                    session.pop("editing_passthrough_key", None)
                     await query.edit_message_text("Levels Editor  |  Passthrough",
                         reply_markup=_level_editor_keyboard(session["token"], config))
                     return
