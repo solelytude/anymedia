@@ -299,25 +299,27 @@ class NewMediaMenuTests(unittest.TestCase):
             self.assertTrue(all(f"{codec.lower()} {rate}" in button.text
                                 for rate, button in zip(rates, keyboard.inline_keyboard[0])))
         passthrough = _level_editor_keyboard(
-            "abc", {"_passthrough": True, "_audio_codec": "opus", "audio": "15"})
-        self.assertEqual([button.text for button in passthrough.inline_keyboard[0]],
-                         ["✓ OPUS", "AAC"])
-        self.assertEqual([button.text for button in passthrough.inline_keyboard[1]],
-                         ["✓ opus 15", "opus 25", "opus 40", "opus 56"])
-        aac = _level_editor_keyboard(
-            "abc", {"_passthrough": True, "_audio_codec": "aac", "audio": "48"})
-        self.assertEqual([button.text for button in aac.inline_keyboard[1]],
-                         ["✓ aac 48", "aac 64"])
+            "abc", {"_passthrough": True, "passthrough_levels": {
+                "opus15": 15, "opus40": 40, "aac48": 48, "aac56": 56,
+            }})
+        self.assertEqual(
+            [button.callback_data for row in passthrough.inline_keyboard for button in row],
+            ["le:abc:edit:opus15", "le:abc:edit:opus40",
+             "le:abc:edit:aac48", "le:abc:edit:aac56", "les:abc", "leback"])
+        self.assertTrue(all("kbps" in button.text for row in passthrough.inline_keyboard[:4]
+                            for button in row))
         labels = [button.text for row in _options_keyboard().inline_keyboard for button in row]
         self.assertEqual(labels[-2:], ["Help", "❌ Close"])
         self.assertNotIn("Default Compression", labels)
         from bot import _resolve_profile
         with tempfile.TemporaryDirectory() as folder:
             store = SettingsStore(f"{folder}/settings.sqlite3")
-            store.save_level_profile(12, -1, {"audio_codec": "aac", "audio": "64"})
-            profile = _resolve_profile(store, 12, -1)
-            self.assertEqual((profile.audio_codec, profile.audio_bitrate_kbps), ("aac", 64))
-            default_passthrough = _resolve_profile(None, 12, -1)
+            store.save_level_profile(12, -1, {"passthrough_levels": {
+                "opus15": 15, "opus40": 40, "aac48": 52, "aac56": 56,
+            }})
+            profile = _resolve_profile(store, 12, -10)
+            self.assertEqual((profile.audio_codec, profile.audio_bitrate_kbps), ("aac", 52))
+            default_passthrough = _resolve_profile(None, 12, -7)
             self.assertEqual((default_passthrough.audio_codec, default_passthrough.audio_bitrate_kbps), ("opus", 15))
             store.close()
 
