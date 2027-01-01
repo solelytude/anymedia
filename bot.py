@@ -341,7 +341,7 @@ def video_keyboard(token, duration=False):
     def button(label, pid):
         return InlineKeyboardButton(label, callback_data=f"{action}:{token}:{pid}")
     passthrough_button = InlineKeyboardButton(
-        "🎞 Passthrough", callback_data=(f"cut:{token}:-1" if duration else f"passthrough:{token}"))
+        "🎞 Passthrough", callback_data=(f"cut:{token}:-1" if duration else f"passthrough:{token}:-1"))
     rows = [
         [passthrough_button, button("🎙 Opus", -4), button("🔉 AAC", -5)],
         [button("📼 Custom", 0), button("🎥 480p", 5), button("🎥 360p HQ", 4)],
@@ -683,11 +683,18 @@ def _level_audio_codec(rate, current_codec):
 def _level_editor_keyboard(token, config):
     if config.get("_passthrough"):
         levels = config.get("passthrough_levels", {"opus15": 15, "opus40": 40, "aac56": 56})
-        rows = [
-            [InlineKeyboardButton(f"Opus 15 · {levels.get('opus15', 15)} kbps", callback_data=f"le:{token}:edit:opus15")],
-            [InlineKeyboardButton(f"Opus 40 · {levels.get('opus40', 40)} kbps", callback_data=f"le:{token}:edit:opus40")],
-            [InlineKeyboardButton(f"AAC 56 · {levels.get('aac56', 56)} kbps", callback_data=f"le:{token}:edit:aac56")],
-        ]
+        codec = config.get("_audio_codec", "opus").lower()
+        audio = str(config.get("audio", "15"))
+        rates = (15, 25, 40, 56) if codec == "opus" else (48, 64)
+        rows = [[InlineKeyboardButton(("✓ " if codec == value else "") + value.upper(),
+                 callback_data=f"le:{token}:codec:{value}") for value in ("opus", "aac")]]
+        rows.append([InlineKeyboardButton(("✓ " if str(rate) == audio else "") + f"{codec} {rate}",
+                 callback_data=f"le:{token}:audio:{rate}") for rate in rates])
+        rows.extend([
+            [InlineKeyboardButton(f"Edit Opus 15 · {levels.get('opus15', 15)} kbps", callback_data=f"le:{token}:edit:opus15")],
+            [InlineKeyboardButton(f"Edit Opus 40 · {levels.get('opus40', 40)} kbps", callback_data=f"le:{token}:edit:opus40")],
+            [InlineKeyboardButton(f"Edit AAC 56 · {levels.get('aac56', 56)} kbps", callback_data=f"le:{token}:edit:aac56")],
+        ])
     elif config.get("_audio_codec"):
         codec = config["_audio_codec"].lower()
         rates = (15, 25, 40, 56) if codec == "opus" else (48, 64)
@@ -1761,7 +1768,15 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             saved = store.get_level_profile(chat_id, -1) or {}
             passthrough_levels = {"opus15": 15, "opus40": 40, "aac56": 56}
             passthrough_levels.update(saved.get("passthrough_levels", {}))
-            config = {"_passthrough": True, "passthrough_levels": passthrough_levels}
+            codec = str(saved.get("audio_codec", "opus")).lower()
+            rate = str(saved.get("audio", "15"))
+            if codec not in {"opus", "aac"}:
+                codec, rate = "opus", "15"
+            allowed = {"opus": {"15", "25", "40", "56"}, "aac": {"48", "64"}}
+            if rate not in allowed[codec]:
+                rate = "15" if codec == "opus" else "48"
+            config = {"_passthrough": True, "_audio_codec": codec,
+                      "audio": rate, "passthrough_levels": passthrough_levels}
         elif profile_id in {-4, -5}:
             config = {"_audio_codec": "Opus" if profile_id == -4 else "AAC",
                       "audio": str(_resolve_profile(store, chat_id, profile_id).audio_bitrate_kbps)}
@@ -1788,13 +1803,32 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             key, value = parts[2], parts[3]
             if session["profile_id"] == -1:
-                if key != "edit" or value not in {"opus15", "opus40", "aac56"}:
+                if key == "edit" and value in {"opus15", "opus40", "aac56"}:
+                    session["editing_passthrough_key"] = value
+                    label = {"opus15": "Opus 15", "opus40": "Opus 40", "aac56": "AAC 56"}[value]
+                    await query.edit_message_text(
+                        f"Send a numeric bitrate for {label} (8–512 kbps).",
+                        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data=f"le:{session['token']}:back:passthrough")]]))
                     return
-                session["editing_passthrough_key"] = value
-                label = {"opus15": "Opus 15", "opus40": "Opus 40", "aac56": "AAC 56"}[value]
-                await query.edit_message_text(
-                    f"Send a numeric bitrate for {label} (8–512 kbps).",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="leback")]]))
+                config = session["config"]
+                if key == "back":
+                    await query.edit_message_text("Levels Editor  |  Passthrough",
+                        reply_markup=_level_editor_keyboard(session["token"], config))
+                    return
+                if key == "codec" and value in {"opus", "aac"}:
+                    config["_audio_codec"] = value
+                    allowed = {"15", "25", "40", "56"} if value == "opus" else {"48", "64"}
+                    if config.get("audio") not in allowed:
+                        config["audio"] = "15" if value == "opus" else "48"
+                elif key == "audio":
+                    allowed = {"15", "25", "40", "56"} if config.get("_audio_codec") == "opus" else {"48", "64"}
+                    if value not in allowed:
+                        return
+                    config["audio"] = value
+                else:
+                    return
+                await query.edit_message_reply_markup(
+                    reply_markup=_level_editor_keyboard(session["token"], config))
                 return
             elif session["profile_id"] in {-4, -5}:
                 rates = {15, 25, 40, 56} if session["profile_id"] == -4 else {48, 64}
@@ -1827,8 +1861,12 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         saved_config = dict(session["config"])
         saved_config.pop("_profile_id", None)
         if session["profile_id"] == -1:
-            saved_config = {"passthrough_levels": saved_config.get("passthrough_levels",
-                {"opus15": 15, "opus40": 40, "aac56": 56})}
+            saved_config = {
+                "audio_codec": saved_config.get("_audio_codec", "opus"),
+                "audio": saved_config.get("audio", "15"),
+                "passthrough_levels": saved_config.get("passthrough_levels",
+                    {"opus15": 15, "opus40": 40, "aac56": 56}),
+            }
         store.save_level_profile(chat_id, session["profile_id"], saved_config)
         label = {-1: "Passthrough", -4: "Opus", -5: "AAC"}.get(
             session["profile_id"], f"Level {6 - session['profile_id']}")
